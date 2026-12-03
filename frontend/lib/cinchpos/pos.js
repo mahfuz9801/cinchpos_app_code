@@ -477,8 +477,15 @@ export function deletePOSBillFromInstance(instance, billId) {
 }
 
 export function updatePOSLineItemsQuantity(items, itemId, value) {
-  const quantity = Math.max(1, Number(value || 1));
+  const quantity = normalizePOSQuantity(value);
   return (items || []).map((item) => item.id === itemId ? { ...item, quantity } : item);
+}
+
+// A cleared quantity is intentionally treated as one when it is committed.
+// The POS UI keeps the empty draft locally so cashiers can replace "1" with e.g. "21".
+export function normalizePOSQuantity(value) {
+  const parsed = Number(String(value ?? "").trim() || 1);
+  return Number.isFinite(parsed) ? Math.max(1, parsed) : 1;
 }
 
 export function updatePOSLineItemsPrice(items, itemId, field, value) {

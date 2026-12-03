@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, shell } = require("electron");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const https = require("https");
 const http = require("http");
@@ -401,6 +401,65 @@ function requestUrl(url, redirectCount = 0) {
   });
 }
 
+function runDetached(command, args, options = {}) {
+  const child = spawn(command, args, {
+    detached: true,
+    stdio: "ignore",
+    ...options
+  });
+  child.unref();
+  return child;
+}
+
+function findMacApplication(rootDir) {
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(rootDir, entry.name);
+    if (entry.isDirectory() && entry.name.endsWith(".app")) {
+      return entryPath;
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const nested = findMacApplication(path.join(rootDir, entry.name));
+    if (nested) {
+      return nested;
+    }
+  }
+  return "";
+}
+
+function scheduleMacZipInstall(zipPath) {
+  const installRoot = fs.mkdtempSync(path.join(getAppDataDir(), "pending-mac-update-"));
+  const extractionRoot = path.join(installRoot, "package");
+  fs.mkdirSync(extractionRoot, { recursive: true });
+  const unzipResult = spawnSync("/usr/bin/ditto", ["-x", "-k", zipPath, extractionRoot], { encoding: "utf8" });
+  if (unzipResult.status !== 0) {
+    throw new Error(`Could not unpack the macOS update. ${(unzipResult.stderr || "").trim()}`.trim());
+  }
+  const replacementApp = findMacApplication(extractionRoot);
+  if (!replacementApp) {
+    throw new Error("The macOS update package does not contain CinchPOS.app.");
+  }
+
+  const runningApp = path.resolve(app.getPath("exe"), "..", "..", "..");
+  const installParent = path.dirname(runningApp);
+  fs.accessSync(installParent, fs.constants.W_OK);
+  const scriptPath = path.join(installRoot, "install-update.sh");
+  const script = [
+    "#!/bin/zsh",
+    "sleep 1",
+    `/bin/rm -rf ${JSON.stringify(runningApp)}`,
+    `/usr/bin/ditto ${JSON.stringify(replacementApp)} ${JSON.stringify(runningApp)}`,
+    `/usr/bin/open ${JSON.stringify(runningApp)}`,
+    `/bin/rm -rf ${JSON.stringify(installRoot)}`
+  ].join("\n");
+  fs.writeFileSync(scriptPath, script, { mode: 0o700 });
+  runDetached("/bin/zsh", [scriptPath]);
+}
+
 async function fetchJSON(url) {
   const response = await requestUrl(url);
   return new Promise((resolve, reject) => {
@@ -518,7 +577,9 @@ async function downloadFallbackInstaller() {
 
   return setUpdateState({
     status: "downloaded",
-    message: "Manual update package downloaded. Restart update was not available for this package.",
+    message: process.platform === "darwin" && /\.zip$/i.test(filePath)
+      ? "Update downloaded. Restart CinchPOS to apply it."
+      : "Manual update package downloaded. Open it to finish installing.",
     progress: { percent: 100, transferred, total },
     downloadPath: filePath,
     canInstall: true,
@@ -698,6 +759,17 @@ async function installUpdate() {
   }
 
   if (updateState.downloadPath && fs.existsSync(updateState.downloadPath)) {
+    if (process.platform === "darwin" && /\.zip$/i.test(updateState.downloadPath)) {
+      scheduleMacZipInstall(updateState.downloadPath);
+      setUpdateState({
+        status: "installing",
+        message: "Installing the update and restarting CinchPOS...",
+        canInstall: false,
+        source: "manifest"
+      });
+      setTimeout(() => app.quit(), 200);
+      return { ok: true, mode: "mac-zip" };
+    }
     const result = await shell.openPath(updateState.downloadPath);
     if (result) {
       throw new Error(result);
@@ -1599,15 +1671,20 @@ async function boot() {
     await frontendBoot;
     frontendLoadedAt = Date.now();
     console.log(`CinchPOS shell ready in ${frontendLoadedAt - startedAt}ms`);
-    await backendBoot;
-    servicesReady = true;
     await loadAppIntoWindow();
-    setTimeout(() => {
-      checkForUpdates({ manual: false }).catch((error) => {
-        console.warn(`CinchPOS background update check failed: ${error.message || error}`);
-      });
-    }, 3500);
-    console.log(`CinchPOS ready in ${Date.now() - startedAt}ms`);
+    console.log(`CinchPOS workspace visible in ${Date.now() - startedAt}ms`);
+    backendBoot.then(() => {
+      servicesReady = true;
+      setTimeout(() => {
+        checkForUpdates({ manual: false }).catch((error) => {
+          console.warn(`CinchPOS background update check failed: ${error.message || error}`);
+        });
+      }, 3500);
+      console.log(`CinchPOS services ready in ${Date.now() - startedAt}ms`);
+    }).catch((error) => {
+      console.error(`CinchPOS backend could not start: ${error.message || error}`);
+      dialog.showErrorBox("CinchPOS billing service unavailable", "The workspace has opened, but the local billing service could not start. Please restart CinchPOS.");
+    });
   } catch (error) {
     console.error("CinchPOS could not start:", error?.message || error);
     dialog.showErrorBox("CinchPOS could not start", error.message || String(error));

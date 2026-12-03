@@ -2702,6 +2702,29 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   }, [applyWorkspaceSnapshotPayload, syncAuthContext, workspaceLoaded]);
 
   useEffect(() => {
+    if (!workspaceLoaded || !authState.required || authState.authenticated) {
+      return undefined;
+    }
+    let cancelled = false;
+    let attempt = 0;
+    let retryTimer = null;
+    const retryAuthContext = async () => {
+      const nextAuthState = await syncAuthContext(clerkClient, { silent: true });
+      if (!cancelled && !nextAuthState.authenticated && attempt < 8) {
+        attempt += 1;
+        retryTimer = window.setTimeout(retryAuthContext, 700 + attempt * 350);
+      }
+    };
+    retryTimer = window.setTimeout(retryAuthContext, 450);
+    return () => {
+      cancelled = true;
+      if (retryTimer) {
+        window.clearTimeout(retryTimer);
+      }
+    };
+  }, [authState.authenticated, authState.required, clerkClient, syncAuthContext, workspaceLoaded]);
+
+  useEffect(() => {
     if (!workspaceLoaded || !can("employees:read")) {
       return;
     }
@@ -5236,8 +5259,17 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     const [keyboardMode, setKeyboardMode] = useState("letters");
     const [keyboardShift, setKeyboardShift] = useState(false);
     const [keyboardCaps, setKeyboardCaps] = useState(false);
+    const [selectedMatchIndex, setSelectedMatchIndex] = useState(0);
+    const [selectedBillIndex, setSelectedBillIndex] = useState(-1);
+    const [quantityDrafts, setQuantityDrafts] = useState({});
+    const [discountDrafts, setDiscountDrafts] = useState({});
     const lastAutoBarcodeRef = useRef("");
+    const posRootRef = useRef(null);
     const posSearchInputRef = useRef(null);
+    const matchCardRefs = useRef({});
+    const billRowRefs = useRef({});
+    const quantityInputRefs = useRef({});
+    const discountInputRefs = useRef({});
     const instance = getPOSInstance(formId);
     const [itemQueryDraft, setItemQueryDraft] = useState(() => instance.itemQuery || "");
     const bill = getActiveBill(formId);
@@ -5270,6 +5302,123 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     ];
     const activeKeyboardRows = keyboardMode === "letters" ? keyboardLetterRows : keyboardNumberRows;
 
+    function focusSearch() {
+      window.requestAnimationFrame(() => posSearchInputRef.current?.focus());
+    }
+
+    function selectBillLine(index, focus = true) {
+      if (!items.length) {
+        return;
+      }
+      const nextIndex = Math.max(0, Math.min(index, items.length - 1));
+      setSelectedBillIndex(nextIndex);
+      if (focus) {
+        window.requestAnimationFrame(() => billRowRefs.current[items[nextIndex]?.id]?.focus());
+      }
+    }
+
+    function moveMatchSelection(key) {
+      if (!visibleMatches.length) {
+        return;
+      }
+      const currentIndex = Math.max(0, Math.min(selectedMatchIndex, visibleMatches.length - 1));
+      const currentCard = matchCardRefs.current[currentIndex];
+      if (!currentCard) {
+        const fallbackDirection = key === "ArrowLeft" || key === "ArrowUp" ? -1 : 1;
+        setSelectedMatchIndex(Math.max(0, Math.min(currentIndex + fallbackDirection, visibleMatches.length - 1)));
+        return;
+      }
+
+      const currentRect = currentCard.getBoundingClientRect();
+      const currentX = currentRect.left + (currentRect.width / 2);
+      const currentY = currentRect.top + (currentRect.height / 2);
+      const candidates = visibleMatches.map((_, index) => {
+        const card = matchCardRefs.current[index];
+        if (!card || index === currentIndex) {
+          return null;
+        }
+        const rect = card.getBoundingClientRect();
+        return {
+          index,
+          x: rect.left + (rect.width / 2),
+          y: rect.top + (rect.height / 2)
+        };
+      }).filter(Boolean);
+      const horizontal = key === "ArrowLeft" || key === "ArrowRight";
+      const movingBack = key === "ArrowLeft" || key === "ArrowUp";
+      const directional = candidates.filter((candidate) => (
+        horizontal
+          ? (movingBack ? candidate.x < currentX : candidate.x > currentX)
+          : (movingBack ? candidate.y < currentY : candidate.y > currentY)
+      ));
+      const nearestDirection = horizontal
+        ? directional.filter((candidate) => Math.abs(candidate.y - currentY) <= currentRect.height / 2)
+        : directional;
+      if (!nearestDirection.length) {
+        return;
+      }
+      nearestDirection.sort((first, second) => {
+        const primaryFirst = Math.abs(first.y - currentY);
+        const primarySecond = Math.abs(second.y - currentY);
+        const secondaryFirst = Math.abs(first.x - currentX);
+        const secondarySecond = Math.abs(second.x - currentX);
+        return primaryFirst - primarySecond || secondaryFirst - secondarySecond;
+      });
+      setSelectedMatchIndex(nearestDirection[0].index);
+    }
+
+    function getQuantityDraft(item) {
+      return Object.hasOwn(quantityDrafts, item.id)
+        ? quantityDrafts[item.id]
+        : String(Number(item.quantity || 1));
+    }
+
+    function getDiscountDraft(item) {
+      return Object.hasOwn(discountDrafts, item.id)
+        ? discountDrafts[item.id]
+        : String(Number(item.discountPercent || 0));
+    }
+
+    function commitQuantity(item, returnToSearch = false) {
+      const draft = getQuantityDraft(item);
+      updatePOSQuantity(formId, item.id, draft);
+      setQuantityDrafts((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
+      if (returnToSearch) {
+        focusSearch();
+      }
+    }
+
+    function commitDiscount(item, returnToSearch = false) {
+      const draft = getDiscountDraft(item);
+      const nextDiscount = Math.min(100, Math.max(0, Number(draft || 0)));
+      const nextPrice = Number(item.mrp || 0) * (1 - (nextDiscount / 100));
+      updatePOSPrice(formId, item.id, "inclusivePrice", Number.isFinite(nextPrice) ? nextPrice.toFixed(2) : item.inclusivePrice);
+      setDiscountDrafts((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
+      if (returnToSearch) {
+        focusSearch();
+      }
+    }
+
+    function addHighlightedMatch() {
+      const item = visibleMatches[selectedMatchIndex] || visibleMatches[0];
+      if (!item) {
+        return false;
+      }
+      setItemQueryDraft("");
+      setSelectedMatchIndex(0);
+      addPOSItem(formId, item);
+      focusSearch();
+      return true;
+    }
+
     useEffect(() => {
       posSearchInputRef.current?.focus();
     }, [formId, instance.activeBillId, items.length]);
@@ -5280,6 +5429,14 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         setItemQueryDraft(savedQuery);
       }
     }, [instance.itemQuery]);
+
+    useEffect(() => {
+      setSelectedMatchIndex((current) => Math.max(0, Math.min(current, Math.max(0, visibleMatches.length - 1))));
+    }, [itemQueryDraft, visibleMatches.length]);
+
+    useEffect(() => {
+      setSelectedBillIndex((current) => current >= items.length ? items.length - 1 : current);
+    }, [bill.id, items.length]);
 
     useEffect(() => {
       const query = cleanText(itemQueryDraft);
@@ -5317,6 +5474,76 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       return () => window.clearTimeout(timer);
     }, [formId, inventoryItems, itemQueryDraft]);
 
+    useEffect(() => {
+      function isEditableTarget(target) {
+        return target instanceof HTMLElement && (
+          target.matches("input, textarea, select, [contenteditable='true']")
+          || Boolean(target.closest("input, textarea, select, [contenteditable='true']"))
+        );
+      }
+
+      function handlePOSKeyboard(event) {
+        const root = posRootRef.current;
+        const activeElement = document.activeElement;
+        const isInsideThisPOS = activeElement instanceof Node && root?.contains(activeElement);
+        const isUnfocusedWorkspace = activeElement === document.body && !modal;
+        if (!isInsideThisPOS && !isUnfocusedWorkspace) {
+          return;
+        }
+
+        const key = event.key.toLowerCase();
+        const isMac = /Mac/i.test(navigator.platform || navigator.userAgent || "");
+        const hasPrimaryModifier = isMac
+          ? event.metaKey && !event.ctrlKey
+          : event.ctrlKey && !event.metaKey;
+        if (hasPrimaryModifier && !event.altKey && key === "s") {
+          event.preventDefault();
+          submitPOSBilling(formId, { closePOSModal: modal, printAfter: !modal && Boolean(settings.autoPrintAfterBilling) });
+          return;
+        }
+        if (hasPrimaryModifier && !event.altKey && key === "p") {
+          event.preventDefault();
+          submitPOSBilling(formId, { closePOSModal: modal, printAfter: true });
+          return;
+        }
+        if (isUnfocusedWorkspace && event.key === "Enter") {
+          event.preventDefault();
+          focusSearch();
+          return;
+        }
+        if (isEditableTarget(activeElement)) {
+          return;
+        }
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && key === "q" && selectedBillIndex >= 0 && items[selectedBillIndex]) {
+          event.preventDefault();
+          const item = items[selectedBillIndex];
+          window.requestAnimationFrame(() => {
+            const input = quantityInputRefs.current[item.id];
+            input?.focus();
+            input?.select();
+          });
+          return;
+        }
+        if (hasPrimaryModifier && !event.altKey && key === "d" && selectedBillIndex >= 0 && items[selectedBillIndex]) {
+          event.preventDefault();
+          const item = items[selectedBillIndex];
+          window.requestAnimationFrame(() => {
+            const input = discountInputRefs.current[item.id];
+            input?.focus();
+            input?.select();
+          });
+          return;
+        }
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && selectedBillIndex >= 0 && items.length) {
+          event.preventDefault();
+          selectBillLine(selectedBillIndex + (event.key === "ArrowUp" ? -1 : 1));
+        }
+      }
+
+      window.addEventListener("keydown", handlePOSKeyboard);
+      return () => window.removeEventListener("keydown", handlePOSKeyboard);
+    }, [formId, items, modal, selectedBillIndex, selectedMatchIndex, quantityDrafts, discountDrafts]);
+
     function pressKeyboardKey(key) {
       const value = key === "Rs" ? "Rs " : key;
       const resolvedValue = keyboardMode === "letters" && value.length === 1
@@ -5345,7 +5572,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
     const form = (
       <>
-        <form className="workspace-form" onSubmit={(event) => {
+        <form ref={posRootRef} className="workspace-form pos-keyboard-root" data-pos-form={formId} onSubmit={(event) => {
           event.preventDefault();
           submitPOSBilling(formId, {
             closePOSModal: modal,
@@ -5445,9 +5672,22 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 <div className="pos-item-entry">
                   <label>
                     Search Item
-                    <input ref={posSearchInputRef} name="item_name" type="text" autoComplete="off" placeholder="Scan barcode or search item name" value={itemQueryDraft} aria-expanded={Boolean(visibleMatches.length)} aria-controls={matchListId} onChange={(event) => setItemQueryDraft(event.target.value)} onKeyDown={(event) => {
+                    <input ref={posSearchInputRef} name="item_name" type="text" autoComplete="off" placeholder="Scan barcode or search item name" value={itemQueryDraft} aria-expanded={Boolean(visibleMatches.length)} aria-controls={matchListId} aria-activedescendant={visibleMatches.length ? `${matchListId}Option${selectedMatchIndex}` : undefined} onChange={(event) => setItemQueryDraft(event.target.value)} onKeyDown={(event) => {
+                      if (visibleMatches.length && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+                        event.preventDefault();
+                        moveMatchSelection(event.key);
+                        return;
+                      }
+                      if (!itemQueryDraft && event.key === "ArrowDown" && items.length) {
+                        event.preventDefault();
+                        selectBillLine(0);
+                        return;
+                      }
                       if (event.key === "Enter") {
                         event.preventDefault();
+                        if (addHighlightedMatch()) {
+                          return;
+                        }
                         const query = event.currentTarget.value;
                         const exactBarcodeMatches = findInventoryItemsByBarcode(inventoryItems, query);
                         const autoBarcodeKey = exactBarcodeMatches.length === 1
@@ -5474,9 +5714,17 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   <div className="pos-match-title">{instance.matchMessage || "Choose the product to add"}</div>
                   <div className="pos-match-grid">
                     {visibleMatches.map((item, index) => (
-                      <button key={getInventoryItemKey(item, index)} type="button" className="pos-match-card" onClick={() => {
+                      <button ref={(node) => {
+                        if (node) {
+                          matchCardRefs.current[index] = node;
+                        } else {
+                          delete matchCardRefs.current[index];
+                        }
+                      }} id={`${matchListId}Option${index}`} key={getInventoryItemKey(item, index)} type="button" className={`pos-match-card ${index === selectedMatchIndex ? "selected" : ""}`} aria-selected={index === selectedMatchIndex} onMouseEnter={() => setSelectedMatchIndex(index)} onClick={() => {
                         setItemQueryDraft("");
+                        setSelectedMatchIndex(0);
                         addPOSItem(formId, item);
+                        focusSearch();
                       }}>
                         <span>{getInventoryItemName(item) || "Inventory item"}</span>
                         <small>{currency(item.inclusivePrice || item.inclusive_price || 0)}</small>
@@ -5532,7 +5780,13 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                         const lineTotal = Number(item.inclusivePrice || 0) * quantity;
                         const hsnLabel = cleanText(item.hsn || item.hsnSac || item.hsn_sac || item.sac, "Not added");
                         return (
-                          <tr key={item.id}>
+                          <tr ref={(node) => {
+                            if (node) {
+                              billRowRefs.current[item.id] = node;
+                            } else {
+                              delete billRowRefs.current[item.id];
+                            }
+                          }} key={item.id} tabIndex={0} className={index === selectedBillIndex ? "keyboard-selected" : ""} onFocus={() => setSelectedBillIndex(index)} onClick={() => setSelectedBillIndex(index)}>
                             <td>{index + 1}</td>
                             <td className="bill-item-cell">
                               <strong>{item.itemName}</strong>
@@ -5541,10 +5795,35 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                             </td>
                             <td className="bill-mrp-cell">
                               <input className="line-edit-input price-input" type="number" min="0" step="0.01" value={Number(item.mrp || 0)} onChange={(event) => updatePOSPrice(formId, item.id, "mrp", event.target.value)} aria-label={`MRP for ${item.itemName}`} />
-                              <span>Disc {Number(item.discountPercent || 0).toFixed(2)}%</span>
+                              <label className="bill-inline-edit">
+                                <span>Disc</span>
+                                <input ref={(node) => {
+                                  if (node) {
+                                    discountInputRefs.current[item.id] = node;
+                                  } else {
+                                    delete discountInputRefs.current[item.id];
+                                  }
+                                }} className="line-edit-input discount-input" type="number" min="0" max="100" step="0.01" value={getDiscountDraft(item)} onChange={(event) => setDiscountDrafts((current) => ({ ...current, [item.id]: event.target.value }))} onBlur={() => commitDiscount(item)} onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    commitDiscount(item, true);
+                                  }
+                                }} aria-label={`Discount percent for ${item.itemName}`} />
+                              </label>
                             </td>
                             <td className="bill-qty-cell">
-                              <input className="line-edit-input qty-input" type="number" min="1" step="1" value={quantity} onChange={(event) => updatePOSQuantity(formId, item.id, event.target.value)} aria-label={`Quantity for ${item.itemName}`} />
+                              <input ref={(node) => {
+                                if (node) {
+                                  quantityInputRefs.current[item.id] = node;
+                                } else {
+                                  delete quantityInputRefs.current[item.id];
+                                }
+                              }} className="line-edit-input qty-input" type="number" min="1" step="1" value={getQuantityDraft(item)} onChange={(event) => setQuantityDrafts((current) => ({ ...current, [item.id]: event.target.value }))} onBlur={() => commitQuantity(item)} onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  commitQuantity(item, true);
+                                }
+                              }} aria-label={`Quantity for ${item.itemName}`} />
                             </td>
                             <td className="bill-sp-cell">
                               <strong className="bill-sp-value">{currency(item.inclusivePrice)}</strong>
@@ -6655,7 +6934,16 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     : "Prices are inclusive of GST. CGST and SGST split equally for intra-state sales."}
                 </div>
               </div>
-              {selectedInventoryItem ? <button type="button" className="button button-secondary" onClick={resetInventoryEditor}>Add New Item</button> : null}
+              {selectedInventoryItem ? <div className="panel-actions">
+                <button type="button" className="button button-secondary" onClick={resetInventoryEditor}>Add New Item</button>
+                {canDeleteInventory ? <button
+                  type="button"
+                  className="button button-secondary danger-action"
+                  onClick={() => deleteInventoryItem(selectedInventoryItem, inventoryItems.findIndex((item) => String(item.id || "") === String(selectedInventoryItem.id || "")))}
+                >
+                  Delete Product
+                </button> : null}
+              </div> : null}
             </div>
             <form id="inventoryForm" className="inventory-form" onSubmit={handleSubmitInventory}>
               <section className="inventory-form-section">

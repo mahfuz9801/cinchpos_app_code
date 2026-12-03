@@ -95,7 +95,7 @@ SMTP_USERNAME = os.getenv("CINCHPOS_SMTP_USERNAME", EMAIL_OTP_FROM).strip()
 SMTP_PASSWORD = os.getenv("CINCHPOS_SMTP_PASSWORD", "").strip()
 SMTP_SECURITY = os.getenv("CINCHPOS_SMTP_SECURITY", "ssl").strip().lower()
 SMS_WEBHOOK_URL = os.getenv("CINCHPOS_SMS_WEBHOOK_URL", "").strip()
-PUBLIC_STORE_BASE_URL = os.getenv("CINCHPOS_PUBLIC_STORE_BASE_URL", "https://cinchpos.in").strip().rstrip("/")
+PUBLIC_STORE_BASE_URL = os.getenv("CINCHPOS_PUBLIC_STORE_BASE_URL", "https://www.cinchpos.in").strip().rstrip("/")
 PUBLIC_STORE_SYNC_URL = os.getenv("CINCHPOS_PUBLIC_STORE_SYNC_URL", f"{PUBLIC_STORE_BASE_URL}/api/online-store/sync").strip()
 EXPOSE_DEV_OTP = os.getenv("CINCHPOS_EXPOSE_DEV_OTP", "0").strip().lower() in {
     "1",

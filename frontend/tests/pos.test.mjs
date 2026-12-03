@@ -10,6 +10,7 @@ import {
   findInventoryItemsByBarcode,
   getPOSBillSummary,
   makePOSInstance,
+  normalizePOSQuantity,
   normalizePOSState
 } from "../lib/cinchpos/pos.js";
 
@@ -174,4 +175,10 @@ test("buildPOSSearchPatch returns immediate barcode match for scanned item", () 
   assert.equal(patch.matchMode, "barcode");
   assert.equal(patch.matches.length, 1);
   assert.equal(patch.matches[0].itemName, "Green Tea");
+});
+
+test("normalizePOSQuantity makes an empty committed quantity one", () => {
+  assert.equal(normalizePOSQuantity(""), 1);
+  assert.equal(normalizePOSQuantity("21"), 21);
+  assert.equal(normalizePOSQuantity("0"), 1);
 });
