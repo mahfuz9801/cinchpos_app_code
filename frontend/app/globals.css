@@ -3522,6 +3522,35 @@ body[data-appearance="dark"] .inventory-smart-button strong {
     display: none;
 }
 
+.pos-keyboard-hints {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    margin: 7px 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    line-height: 1.35;
+}
+
+.pos-keyboard-hints span {
+    white-space: nowrap;
+}
+
+.pos-keyboard-hints kbd {
+    display: inline-block;
+    min-width: 1.45em;
+    padding: 1px 4px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-align: center;
+}
+
 .pos-match-title {
     color: var(--ink);
     font-size: 0.82rem;

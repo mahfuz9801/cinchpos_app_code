@@ -5524,7 +5524,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           });
           return;
         }
-        if (hasPrimaryModifier && !event.altKey && key === "d" && selectedBillIndex >= 0 && items[selectedBillIndex]) {
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && key === "d" && selectedBillIndex >= 0 && items[selectedBillIndex]) {
           event.preventDefault();
           const item = items[selectedBillIndex];
           window.requestAnimationFrame(() => {
@@ -5672,7 +5672,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 <div className="pos-item-entry">
                   <label>
                     Search Item
-                    <input ref={posSearchInputRef} name="item_name" type="text" autoComplete="off" placeholder="Scan barcode or search item name" value={itemQueryDraft} aria-expanded={Boolean(visibleMatches.length)} aria-controls={matchListId} aria-activedescendant={visibleMatches.length ? `${matchListId}Option${selectedMatchIndex}` : undefined} onChange={(event) => setItemQueryDraft(event.target.value)} onKeyDown={(event) => {
+                    <input ref={posSearchInputRef} name="item_name" type="text" autoComplete="off" placeholder="Press Enter to scan barcode or search item name" value={itemQueryDraft} aria-expanded={Boolean(visibleMatches.length)} aria-controls={matchListId} aria-activedescendant={visibleMatches.length ? `${matchListId}Option${selectedMatchIndex}` : undefined} onChange={(event) => setItemQueryDraft(event.target.value)} onKeyDown={(event) => {
                       if (visibleMatches.length && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
                         event.preventDefault();
                         moveMatchSelection(event.key);
@@ -5710,6 +5710,14 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     addPOSItem(formId, null, { query });
                   }}>Add Item</button>
                 </div>
+                <p className="pos-keyboard-hints" aria-label="Keyboard shortcuts">
+                  <span><kbd>Enter</kbd> scan, search, or add</span>
+                  <span><kbd>Arrow keys</kbd> choose a product or bill line</span>
+                  <span><kbd>Q</kbd> edit quantity</span>
+                  <span><kbd>D</kbd> edit discount</span>
+                  <span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>S</kbd> complete bill</span>
+                  <span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>P</kbd> save and print</span>
+                </p>
                 <div id={matchListId} className={`pos-match-list ${matchesAreCurrent && instance.matchMode === "barcode" ? "barcode-match-list" : ""}`} hidden={!visibleMatches.length}>
                   <div className="pos-match-title">{instance.matchMessage || "Choose the product to add"}</div>
                   <div className="pos-match-grid">
