@@ -6789,7 +6789,7 @@ body[data-preview-watermark="off"] .pos-preview-scroll::before {
 
 .employee-dashboard {
     display: grid;
-    grid-template-columns: minmax(320px, 0.86fr) minmax(0, 1.14fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
 }
 

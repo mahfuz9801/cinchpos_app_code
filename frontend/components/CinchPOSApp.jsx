@@ -1459,6 +1459,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   const [expenseRecords, setExpenseRecords] = useState([]);
   const [storeDocuments, setStoreDocuments] = useState([]);
   const [employees, setEmployees] = useState([]);
+  const [employeeEditId, setEmployeeEditId] = useState("");
   const [settings, setSettings] = useState(defaultSettings);
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [account, setAccount] = useState(defaultAccount);
@@ -4463,12 +4464,23 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     }
   }
 
+  function openEmployeeEditor(employee = null) {
+    const roleKey = cleanText(employee?.roleKey, "salesman").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "salesman";
+    setEmployeeEditId(employee?.id ? String(employee.id) : "");
+    setEmployeeAccessRole(roleKey);
+    setEmployeePermissionDraft(Array.isArray(employee?.permissionSet) && employee.permissionSet.length
+      ? employee.permissionSet
+      : getRoleDefaultPermissions(roleKey));
+    openModal("employee");
+  }
+
   async function submitEmployee(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form).entries());
     const aadharFile = form.elements.aadhar_file?.files?.[0];
     const panFile = form.elements.pan_file?.files?.[0];
+    const existingEmployee = employees.find((employee) => String(employee.id) === String(employeeEditId));
     try {
       const [aadharFileData, panFileData] = await Promise.all([
         readFileAsDataURL(aadharFile),
@@ -4481,7 +4493,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           .filter((permission) => permissionCatalog[permission] || permission === "*")
       ));
       let inviteResult = null;
-      if (employeeEmail && can("employees:write")) {
+      const shouldInvite = employeeEmail && can("employees:write") && (!existingEmployee || employeeEmail !== existingEmployee.email || !existingEmployee.invitationId);
+      if (shouldInvite) {
         inviteResult = await inviteEmployeeAccount({
           email: employeeEmail,
           name: cleanText(data.name),
@@ -4489,8 +4502,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           permissions: permissionSet
         }).catch((error) => ({ status: "failed", error: error.message }));
       }
-      setEmployees((current) => [{
-        id: String(Date.now()),
+      const employeeRecord = {
+        ...(existingEmployee || {}),
+        id: existingEmployee?.id || String(Date.now()),
         name: cleanText(data.name),
         role: cleanText(data.role, "Counter Staff"),
         roleKey,
@@ -4500,18 +4514,26 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         salary: Number(data.salary || 0),
         permissions: permissionSet.map(getPermissionLabel).join(", "),
         permissionSet,
-        authStatus: inviteResult?.status || (employeeEmail ? "Pending invite" : "Local record"),
-        invitationId: inviteResult?.id || "",
-        aadharFileName: aadharFile ? aadharFile.name : "",
-        aadharFileData,
-        panFileName: panFile ? panFile.name : "",
-        panFileData,
+        authStatus: inviteResult?.status || existingEmployee?.authStatus || (employeeEmail ? "Pending invite" : "Local record"),
+        invitationId: inviteResult?.id || existingEmployee?.invitationId || "",
+        aadharFileName: aadharFile ? aadharFile.name : (existingEmployee?.aadharFileName || ""),
+        aadharFileData: aadharFileData || existingEmployee?.aadharFileData || "",
+        panFileName: panFile ? panFile.name : (existingEmployee?.panFileName || ""),
+        panFileData: panFileData || existingEmployee?.panFileData || "",
         status: cleanText(data.status, "Active"),
-        createdAt: new Date().toISOString()
-      }, ...current]);
+        createdAt: existingEmployee?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      setEmployees((current) => (
+        existingEmployee
+          ? current.map((employee) => (String(employee.id) === String(existingEmployee.id) ? employeeRecord : employee))
+          : [employeeRecord, ...current]
+      ));
       form.reset();
       updateEmployeeAccessRole("salesman");
-      showMessage(employeeEmail ? "Employee saved and auth invitation prepared." : "Employee saved.");
+      setEmployeeEditId("");
+      closeModal();
+      showMessage(existingEmployee ? "Employee details updated." : (employeeEmail ? "Employee saved and auth invitation prepared." : "Employee saved."));
     } catch (error) {
       showMessage(error.message || "Could not save employee documents.");
     }
@@ -7657,58 +7679,16 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     return (
       <section id="employeeView" className={`app-view ${active ? "active" : ""}`} data-title="Manage Employee">
         <div className="employee-dashboard">
-          <section className="panel employee-editor-panel">
-            <div className="panel-header"><div><h2>Manage Employee</h2><div className="panel-subtitle">Employee roles, permissions, attendance, salary, and documents.</div></div></div>
+          <section className="panel employee-list-panel">
+            <div className="panel-header">
+              <div><h2>Employee Records</h2><div className="panel-subtitle">Staff details, attendance, documents, and access records.</div></div>
+              <button type="button" className="button button-primary" onClick={() => openEmployeeEditor()}>Add Employee</button>
+            </div>
             <div className="employee-metrics">
               <article><strong>{employees.length}</strong><span>Total staff</span></article>
               <article><strong>{activeEmployees}</strong><span>Active</span></article>
               <article><strong>{attendanceMarked}</strong><span>Attendance today</span></article>
             </div>
-            <form className="workspace-form employee-form" onSubmit={submitEmployee}>
-              <div className="module-grid employee-form-grid">
-                <label>Employee Name<input name="name" type="text" placeholder="Employee name" required /></label>
-                <label>Role<input name="role" type="text" placeholder="Counter Staff" required /></label>
-                <label>Email<input name="email" type="email" placeholder="employee@example.com" /></label>
-                <label>Access Role<select name="role_key" value={employeeAccessRole} onChange={(event) => updateEmployeeAccessRole(event.target.value)}>{employeeRoleOptions.map((role) => <option key={role.role_key} value={role.role_key}>{role.name || role.role_key}</option>)}</select></label>
-                <label>Phone<input name="phone" type="tel" placeholder="Phone number" /></label>
-                <label>Status<select name="status"><option>Active</option><option>Inactive</option></select></label>
-                <label>Monthly Salary<input name="salary" type="number" min="0" step="0.01" placeholder="0.00" /></label>
-                <label>Aadhaar Card<input name="aadhar_file" type="file" accept="image/*,.pdf" /></label>
-                <label>PAN Card<input name="pan_file" type="file" accept="image/*,.pdf" /></label>
-                <label className="module-span-2">Address<textarea name="address" rows="2" placeholder="Employee address"></textarea></label>
-                <div className="employee-access-panel module-span-2">
-                  <div className="employee-permission-head">
-                    <div>
-                      <strong>Feature Access</strong>
-                      <span>{canManageEmployeeAccess ? `Owner control active: ${permissionSummary}` : "Only the owner can customize module access."}</span>
-                    </div>
-                    <div className="employee-permission-actions">
-                      <button type="button" className="button button-secondary file-action" disabled={!canManageEmployeeAccess} onClick={() => setEmployeePermissionDraft(getRoleDefaultPermissions(employeeAccessRole))}>Role Default</button>
-                      <button type="button" className="button button-secondary file-action" disabled={!canManageEmployeeAccess} onClick={() => setEmployeePermissionDraft([])}>Lock All</button>
-                    </div>
-                  </div>
-                  <div className="employee-permission-grid">
-                    {employeePermissionOptions.map(([permission, label]) => (
-                      <label key={permission} className={`employee-permission-toggle ${employeePermissionDraft.includes(permission) || employeePermissionDraft.includes("*") ? "active" : ""}`}>
-                        <input
-                          type="checkbox"
-                          name="permission_set"
-                          value={permission}
-                          checked={employeePermissionDraft.includes(permission) || employeePermissionDraft.includes("*")}
-                          disabled={!canManageEmployeeAccess || employeePermissionDraft.includes("*")}
-                          onChange={() => toggleEmployeePermission(permission)}
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <div className="modal-actions"><button type="submit" className="button button-primary">Save Employee</button></div>
-            </form>
-          </section>
-          <section className="panel employee-list-panel">
-            <div className="panel-header"><div><h2>Employee Records</h2><div className="panel-subtitle">Compact staff list with daily attendance controls.</div></div></div>
             <div className="employee-table-shell">{employees.length ? (
               <table className="data-table employee-table">
                 <thead>
@@ -7738,7 +7718,10 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                             {employee.panFileData ? <FileAction record={{ fileData: employee.panFileData, fileName: employee.panFileName }} label="PAN" /> : <span>PAN missing</span>}
                           </div>
                         </td>
-                        <td><button type="button" className="button button-danger file-action" onClick={() => deleteEmployee(employee.id)}>Delete</button></td>
+                        <td><div className="table-actions">
+                          <button type="button" className="button button-secondary file-action" onClick={() => openEmployeeEditor(employee)}>Edit</button>
+                          <button type="button" className="button button-danger file-action" onClick={() => deleteEmployee(employee.id)}>Delete</button>
+                        </div></td>
                       </tr>
                     );
                   })}
@@ -7747,6 +7730,52 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
             ) : <Empty>No employees saved yet.</Empty>}</div>
           </section>
         </div>
+        <Modal
+          open={activeModal === "employee"}
+          title={employeeEditId ? "Edit Employee" : "Add Employee"}
+          subtitle={employeeEditId ? "Update the employee record, access, salary, or documents." : "Add employee details, access permissions, salary, and documents."}
+          large
+          onClose={() => { setEmployeeEditId(""); closeModal(); }}
+        >
+          {(() => {
+            const editingEmployee = employees.find((employee) => String(employee.id) === String(employeeEditId));
+            return <form key={employeeEditId || "new"} className="workspace-form employee-form" onSubmit={submitEmployee}>
+              <div className="module-grid employee-form-grid">
+                <label>Employee Name<input name="name" type="text" placeholder="Employee name" required defaultValue={editingEmployee?.name || ""} /></label>
+                <label>Role<input name="role" type="text" placeholder="Counter Staff" required defaultValue={editingEmployee?.role || ""} /></label>
+                <label>Email<input name="email" type="email" placeholder="employee@example.com" defaultValue={editingEmployee?.email || ""} /></label>
+                <label>Access Role<select name="role_key" value={employeeAccessRole} onChange={(event) => updateEmployeeAccessRole(event.target.value)}>{employeeRoleOptions.map((role) => <option key={role.role_key} value={role.role_key}>{role.name || role.role_key}</option>)}</select></label>
+                <label>Phone<input name="phone" type="tel" placeholder="Phone number" defaultValue={editingEmployee?.phone || ""} /></label>
+                <label>Status<select name="status" defaultValue={editingEmployee?.status || "Active"}><option>Active</option><option>Inactive</option></select></label>
+                <label>Monthly Salary<input name="salary" type="number" min="0" step="0.01" placeholder="0.00" defaultValue={editingEmployee?.salary || ""} /></label>
+                <label>Aadhaar Card<input name="aadhar_file" type="file" accept="image/*,.pdf" />{editingEmployee?.aadharFileName ? <small>Current: {editingEmployee.aadharFileName}</small> : null}</label>
+                <label>PAN Card<input name="pan_file" type="file" accept="image/*,.pdf" />{editingEmployee?.panFileName ? <small>Current: {editingEmployee.panFileName}</small> : null}</label>
+                <label className="module-span-2">Address<textarea name="address" rows="2" placeholder="Employee address" defaultValue={editingEmployee?.address || ""}></textarea></label>
+                <div className="employee-access-panel module-span-2">
+                  <div className="employee-permission-head">
+                    <div>
+                      <strong>Feature Access</strong>
+                      <span>{canManageEmployeeAccess ? `Owner control active: ${permissionSummary}` : "Only the owner can customize module access."}</span>
+                    </div>
+                    <div className="employee-permission-actions">
+                      <button type="button" className="button button-secondary file-action" disabled={!canManageEmployeeAccess} onClick={() => setEmployeePermissionDraft(getRoleDefaultPermissions(employeeAccessRole))}>Role Default</button>
+                      <button type="button" className="button button-secondary file-action" disabled={!canManageEmployeeAccess} onClick={() => setEmployeePermissionDraft([])}>Lock All</button>
+                    </div>
+                  </div>
+                  <div className="employee-permission-grid">
+                    {employeePermissionOptions.map(([permission, label]) => (
+                      <label key={permission} className={`employee-permission-toggle ${employeePermissionDraft.includes(permission) || employeePermissionDraft.includes("*") ? "active" : ""}`}>
+                        <input type="checkbox" name="permission_set" value={permission} checked={employeePermissionDraft.includes(permission) || employeePermissionDraft.includes("*")} disabled={!canManageEmployeeAccess || employeePermissionDraft.includes("*")} onChange={() => toggleEmployeePermission(permission)} />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => { setEmployeeEditId(""); closeModal(); }}>Cancel</button><button type="submit" className="button button-primary">{employeeEditId ? "Save Changes" : "Save Employee"}</button></div>
+            </form>;
+          })()}
+        </Modal>
       </section>
     );
   }
