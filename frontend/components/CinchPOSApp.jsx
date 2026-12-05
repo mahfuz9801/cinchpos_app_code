@@ -58,6 +58,7 @@ import {
   todayISO
 } from "@/lib/format";
 import { flushStoredWrites, readStoredJSON, readStoredValue, writeStoredJSON, writeStoredValue } from "@/lib/storage";
+import { startDeviceHeartbeat } from "@/lib/control-plane/heartbeat";
 import {
   APP_COMPANY,
   APP_NAME,
@@ -2527,6 +2528,17 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       }
     };
   }, [authState.authenticated, authState.offline, buildWorkspaceSnapshotPayload, can, workspaceLoaded]);
+
+  useEffect(() => {
+    if (!workspaceLoaded || !authState.authenticated || authState.offline || !activeBusinessId) {
+      return undefined;
+    }
+    return startDeviceHeartbeat({
+      businessId: activeBusinessId,
+      businessName,
+      appVersion: desktopUpdateState.currentVersion || "1.0.17"
+    });
+  }, [activeBusinessId, authState.authenticated, authState.offline, businessName, desktopUpdateState.currentVersion, workspaceLoaded]);
 
   useEffect(() => {
     if (!workspaceLoaded || startupViewApplied.current) {
