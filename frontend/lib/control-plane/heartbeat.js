@@ -27,13 +27,15 @@ function sendHeartbeat(payload) {
 }
 
 export function startDeviceHeartbeat({ businessId, businessName, appVersion }) {
-  if (typeof window === "undefined" || !businessId) return () => {};
+  if (typeof window === "undefined") return () => {};
   const deviceId = getDeviceId();
   if (!deviceId) return () => {};
   const payload = {
     deviceId,
-    businessId,
-    businessName: businessName || "",
+    // A first check-in must work before account login so the owner can see a
+    // newly installed, running desktop. Account sign-in later enriches it.
+    businessId: businessId || "local-workspace",
+    businessName: businessName || "Local CinchPOS workspace",
     appVersion: appVersion || "unknown",
     platform: navigator.userAgent || navigator.platform || "desktop"
   };
