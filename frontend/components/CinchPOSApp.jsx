@@ -6777,6 +6777,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     const [barcodeInputs, setBarcodeInputs] = useState([""]);
     const [selectedInventoryItemId, setSelectedInventoryItemId] = useState("");
     const [smartInventoryOpen, setSmartInventoryOpen] = useState(false);
+    const [imageDropActive, setImageDropActive] = useState(false);
     const mrp = Number(draft.mrp || 0);
     const sellingPrice = Number(draft.inclusive_price || 0);
     const discountPercent = calculateDiscountPercent(mrp, sellingPrice);
@@ -6808,6 +6809,54 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       } catch (error) {
         showMessage(error.message || "Could not read the product image.");
       }
+    }
+    function updateProductImageUrl(value) {
+      const url = String(value || "").trim();
+      if (!/^https?:\/\//i.test(url)) {
+        showMessage("Paste or drop a product image, or a direct image link.");
+        return;
+      }
+      let imageName = "Pasted product image";
+      try {
+        imageName = new URL(url).hostname || imageName;
+      } catch {
+        // The URL is already validated above; preserve a useful fallback label.
+      }
+      setDraft((current) => ({ ...current, image_url: url, image_name: imageName }));
+    }
+    function getImageUrlFromTransfer(transfer) {
+      const html = transfer?.getData?.("text/html") || "";
+      if (html && typeof DOMParser !== "undefined") {
+        const source = new DOMParser().parseFromString(html, "text/html").querySelector("img")?.src || "";
+        if (/^https?:\/\//i.test(source)) return source;
+      }
+      const uriList = (transfer?.getData?.("text/uri-list") || "").split(/\r?\n/).find((value) => value && !value.startsWith("#"));
+      if (/^https?:\/\//i.test(uriList || "")) return uriList;
+      const text = (transfer?.getData?.("text/plain") || "").trim();
+      return /^https?:\/\//i.test(text) ? text : "";
+    }
+    async function handleProductImagePaste(event) {
+      const imageFile = Array.from(event.clipboardData?.files || []).find((file) => file.type.startsWith("image/"));
+      if (imageFile) {
+        event.preventDefault();
+        await updateProductImage(imageFile);
+        return;
+      }
+      const imageUrl = getImageUrlFromTransfer(event.clipboardData);
+      if (imageUrl) {
+        event.preventDefault();
+        updateProductImageUrl(imageUrl);
+      }
+    }
+    async function handleProductImageDrop(event) {
+      event.preventDefault();
+      setImageDropActive(false);
+      const imageFile = Array.from(event.dataTransfer?.files || []).find((file) => file.type.startsWith("image/"));
+      if (imageFile) {
+        await updateProductImage(imageFile);
+        return;
+      }
+      updateProductImageUrl(getImageUrlFromTransfer(event.dataTransfer));
     }
     const selectedInventoryItem = useMemo(() => (
       selectedInventoryItemId
@@ -6998,13 +7047,20 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   ))}
                   <button className="button button-secondary barcode-add-button" type="button" onClick={() => setBarcodeInputs((current) => [...current, ""])}>Add Barcode</button>
                 </div>
-                <div className="inventory-image-editor">
+                <div
+                  className={`inventory-image-editor ${imageDropActive ? "image-drop-active" : ""}`}
+                  onPaste={handleProductImagePaste}
+                  onDragEnter={(event) => { event.preventDefault(); setImageDropActive(true); }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setImageDropActive(false); }}
+                  onDrop={handleProductImageDrop}
+                >
                   <div className="inventory-image-preview">
                     {draft.image_url ? <img src={draft.image_url} alt="Product preview" /> : <span>No image</span>}
                   </div>
                   <div>
                     <h3>Product Image</h3>
-                    <p className="record-meta">{draft.image_name || "Add a clear product photo for inventory and online catalog use."}</p>
+                    <p className="record-meta">{draft.image_name || "Paste an image or drag it here directly from Google."}</p>
                   </div>
                   <div className="record-actions">
                     <label className="button button-secondary">Upload Image
