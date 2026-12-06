@@ -5744,14 +5744,6 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     addPOSItem(formId, null, { query });
                   }}>Add Item</button>
                 </div>
-                <p className="pos-keyboard-hints" aria-label="Keyboard shortcuts">
-                  <span><kbd>Enter</kbd> scan, search, or add</span>
-                  <span><kbd>Arrow keys</kbd> choose a product or bill line</span>
-                  <span><kbd>Q</kbd> edit quantity</span>
-                  <span><kbd>D</kbd> edit discount</span>
-                  <span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>S</kbd> complete bill</span>
-                  <span><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>P</kbd> save and print</span>
-                </p>
                 <div id={matchListId} className={`pos-match-list ${matchesAreCurrent && instance.matchMode === "barcode" ? "barcode-match-list" : ""}`} hidden={!visibleMatches.length}>
                   <div className="pos-match-title">{instance.matchMessage || "Choose the product to add"}</div>
                   <div className="pos-match-grid">
