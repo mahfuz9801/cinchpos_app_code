@@ -1906,8 +1906,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     });
     return index;
   }, [customers]);
-  const isOwner = cleanText(authState.role).toLowerCase() === "owner" || authState.userId === "local-owner" || hasPermission(authState, "*");
-  const canDeleteInventory = isOwner || cleanText(authState.role).toLowerCase() === "stock_manager";
+  const normalizedAuthRole = cleanText(authState.role).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const isOwner = normalizedAuthRole === "owner" || authState.userId === "local-owner" || hasPermission(authState, "*");
+  const canDeleteInventory = isOwner || normalizedAuthRole === "stock_manager";
   const authGateActive = authState.required && !authState.authenticated;
   const visibleBusinessName = authGateActive ? APP_NAME : businessName;
   const visibleOwnerName = authGateActive ? "Secure Workspace" : ownerName;
@@ -7019,13 +7020,6 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
               </div>
               {selectedInventoryItem ? <div className="panel-actions">
                 <button type="button" className="button button-secondary" onClick={resetInventoryEditor}>Add New Item</button>
-                {canDeleteInventory ? <button
-                  type="button"
-                  className="button button-secondary danger-action"
-                  onClick={() => deleteInventoryItem(selectedInventoryItem, inventoryItems.findIndex((item) => String(item.id || "") === String(selectedInventoryItem.id || "")))}
-                >
-                  Delete Product
-                </button> : null}
               </div> : null}
             </div>
             <form id="inventoryForm" className="inventory-form" onSubmit={handleSubmitInventory}>
@@ -7125,6 +7119,15 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
               </section>
               <div className="modal-actions inventory-form-actions">
                 {selectedInventoryItem ? <button type="button" className="button button-secondary" onClick={resetInventoryEditor}>Cancel Selection</button> : null}
+                {selectedInventoryItem ? <button
+                  type="button"
+                  className="button button-secondary danger-action"
+                  disabled={!canDeleteInventory}
+                  title={canDeleteInventory ? "Delete this product and retain its audit record" : "Only the owner or stock manager can delete products"}
+                  onClick={() => deleteInventoryItem(selectedInventoryItem, inventoryItems.findIndex((item) => String(item.id || "") === String(selectedInventoryItem.id || "")))}
+                >
+                  Delete Product
+                </button> : null}
                 <button type="submit" className="button button-primary">{selectedInventoryItem ? "Save Item Details" : "Add Item"}</button>
               </div>
             </form>
