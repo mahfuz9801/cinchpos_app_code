@@ -74,6 +74,37 @@ class CinchPOSAPITestCase(unittest.TestCase):
         self.assertEqual(payload["schema_version"], self.backend.SCHEMA_VERSION)
         self.assertTrue(payload["database"].endswith(".db"))
 
+    def test_ai_chat_uses_configured_model_and_validates_prompt(self):
+        class FakeResponse:
+            text = "Ready to help."
+
+        class FakeModels:
+            def __init__(self):
+                self.calls = []
+
+            def generate_content(self, **kwargs):
+                self.calls.append(kwargs)
+                return FakeResponse()
+
+        class FakeGeminiClient:
+            def __init__(self):
+                self.models = FakeModels()
+
+        original_client = self.backend.gemini_client
+        fake_client = FakeGeminiClient()
+        self.backend.gemini_client = fake_client
+        try:
+            empty_response = self.client.post("/api/ai-chat", json={"prompt": ""})
+            self.assertEqual(empty_response.status_code, 400)
+
+            response = self.client.post("/api/ai-chat", json={"prompt": "Help with inventory."})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["response"], "Ready to help.")
+            self.assertEqual(response.get_json()["model"], self.backend.GEMINI_MODEL)
+            self.assertEqual(fake_client.models.calls[0]["model"], self.backend.GEMINI_MODEL)
+        finally:
+            self.backend.gemini_client = original_client
+
     def test_customer_search_and_pagination_return_bounded_results(self):
         self.create_customer(name="Alpha Traders", phone="+919811111111")
         self.create_customer(name="Beta Traders", phone="+919822222222")

@@ -18,6 +18,11 @@ from urllib.error import HTTPError, URLError
 from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - fallback for minimal packaged runtimes
+    load_dotenv = None
+
 VENDOR_PATH = os.path.join(os.path.dirname(__file__), "vendor")
 if os.path.isdir(VENDOR_PATH) and VENDOR_PATH not in sys.path:
     sys.path.insert(0, VENDOR_PATH)
@@ -37,6 +42,9 @@ except ImportError:  # pragma: no cover - fallback for minimal local runtimes
 def load_env_file(env_path):
     if not env_path or not os.path.isfile(env_path):
         return
+    if load_dotenv is not None:
+        load_dotenv(env_path, override=False)
+        return
     try:
         with open(env_path, "r", encoding="utf-8") as handle:
             for raw_line in handle:
@@ -52,8 +60,10 @@ def load_env_file(env_path):
         return
 
 
-load_env_file(os.path.join(os.path.dirname(__file__), ".env"))
+BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+load_env_file(os.path.join(BACKEND_DIR, ".env"))
 load_env_file(os.getenv("CINCHPOS_ENV_FILE", "").strip())
+load_env_file(os.path.join(os.getcwd(), "vertex-ai.properties"))
 
 app = Flask(__name__)
 
@@ -97,6 +107,15 @@ SMTP_SECURITY = os.getenv("CINCHPOS_SMTP_SECURITY", "ssl").strip().lower()
 SMS_WEBHOOK_URL = os.getenv("CINCHPOS_SMS_WEBHOOK_URL", "").strip()
 PUBLIC_STORE_BASE_URL = os.getenv("CINCHPOS_PUBLIC_STORE_BASE_URL", "https://www.cinchpos.in").strip().rstrip("/")
 PUBLIC_STORE_SYNC_URL = os.getenv("CINCHPOS_PUBLIC_STORE_SYNC_URL", f"{PUBLIC_STORE_BASE_URL}/api/online-store/sync").strip()
+GOOGLE_GENAI_USE_VERTEXAI = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 EXPOSE_DEV_OTP = os.getenv("CINCHPOS_EXPOSE_DEV_OTP", "0").strip().lower() in {
     "1",
     "true",
@@ -3857,34 +3876,56 @@ def record_payment():
 
 try:
     from google import genai
-    from google.genai import types
-    # Force your Flask backend to pull from your ₹28,664 welcome credits
-    if os.path.exists("Gemini-key.json"):
-        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "Gemini-key.json"
-    gemini_client = genai.Client(vertexai=True)
-except Exception:
+except ImportError:
     genai = None
-    types = None
-    gemini_client = None
+
+
+def create_gemini_client():
+    """Create a Vertex AI client that authenticates through Application Default Credentials."""
+    if not GOOGLE_GENAI_USE_VERTEXAI or genai is None:
+        return None
+    if not GOOGLE_CLOUD_PROJECT:
+        app.logger.warning("Vertex AI is enabled, but GOOGLE_CLOUD_PROJECT is not configured.")
+        return None
+    try:
+        return genai.Client(
+            vertexai=True,
+            project=GOOGLE_CLOUD_PROJECT,
+            location=GOOGLE_CLOUD_LOCATION,
+        )
+    except Exception:
+        app.logger.exception("Vertex AI client initialization failed.")
+        return None
+
+
+gemini_client = create_gemini_client()
 
 # Create a clean AI endpoint for your website/application frontend
 @app.route("/api/ai-chat", methods=["POST"])
+@require_permission("ai:use")
 def ai_chat_endpoint():
+    if not gemini_client:
+        return jsonify({"error": "AI is unavailable. Confirm Vertex AI configuration and local Google Cloud credentials."}), 503
+
+    data = request.get_json(silent=True) or {}
+    user_prompt = str(data.get("prompt") or "").strip()
+    if not user_prompt:
+        return jsonify({"error": "Prompt is required."}), 400
+    if len(user_prompt) > 12000:
+        return jsonify({"error": "Prompt must be 12,000 characters or fewer."}), 400
+
     try:
-        if not gemini_client:
-            return jsonify({"error": "Gemini AI is not configured or dependency is missing."}), 503
-        data = request.get_json()
-        user_prompt = data.get("prompt", "")
-        if not user_prompt:
-            return jsonify({"error": "Prompt is required"}), 400
-        # Route query through Gemini 3.8 Flash using your credits
         response = gemini_client.models.generate_content(
-            model='gemini-3.8-flash',
+            model=GEMINI_MODEL,
             contents=user_prompt,
         )
-        return jsonify({"response": response.text}), 200
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        response_text = str(getattr(response, "text", "") or "").strip()
+        if not response_text:
+            return jsonify({"error": "AI returned no text for this request."}), 502
+        return jsonify({"response": response_text, "model": GEMINI_MODEL}), 200
+    except Exception:
+        app.logger.exception("Vertex AI chat request failed.")
+        return jsonify({"error": "AI request failed. Please try again."}), 502
 if __name__ == "__main__":
     host = os.getenv("HOST", "127.0.0.1")
     port = int(os.getenv("PORT", "5000"))

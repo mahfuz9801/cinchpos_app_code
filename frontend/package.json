@@ -60,6 +60,7 @@
           "app.py",
           "database.db",
           "requirements.txt",
+          "vertex-ai.properties",
           "dist/cinchpos-backend",
           "dist/cinchpos-backend.exe",
           "runtime/windows-python/**",
