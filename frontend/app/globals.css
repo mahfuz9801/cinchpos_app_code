@@ -7335,6 +7335,17 @@ body[data-preview-watermark="off"] .pos-preview-scroll::before {
     margin: 0;
 }
 
+.auth-error {
+    margin: 0;
+    border: 1px solid #d95f5f;
+    border-radius: 6px;
+    background: #fff1f1;
+    color: #9f2626;
+    font-size: 0.82rem;
+    line-height: 1.4;
+    padding: 8px 10px;
+}
+
 .auth-simple-head {
     display: flex;
     align-items: center;

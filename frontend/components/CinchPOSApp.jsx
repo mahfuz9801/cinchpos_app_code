@@ -1467,6 +1467,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   const [authState, setAuthState] = useState(() => makeSignedOutAuthState({ configured: true, required: true }));
   const [authBusy, setAuthBusy] = useState(false);
   const [authAction, setAuthAction] = useState("");
+  const [authError, setAuthError] = useState("");
   const [authRoles, setAuthRoles] = useState([]);
   const [authPermissionCatalog, setAuthPermissionCatalog] = useState({});
   const [employeeAccessRole, setEmployeeAccessRole] = useState("salesman");
@@ -2886,6 +2887,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   }
 
   function updateAuthForm(field, value) {
+    setAuthError("");
     setAuthForm((current) => ({ ...current, [field]: value }));
   }
 
@@ -2926,6 +2928,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     if (authBusy) {
       return;
     }
+    setAuthError("");
     const password = String(authForm.password || "");
     const businessName = cleanText(authForm.businessName);
     if (authFormMode === "register") {
@@ -2934,15 +2937,21 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       const email = isEmail ? contact.toLowerCase() : "";
       const phone = isEmail ? "" : normalizePhone(contact).slice(-10);
       if (!businessName || !contact || !password) {
-        showMessage("Add business name, email id or phone number, and password.");
+        const errorMessage = "Add business name, email id or phone number, and password.";
+        setAuthError(errorMessage);
+        showMessage(errorMessage);
         return;
       }
       if (isEmail && !email.includes("@")) {
-        showMessage("Enter a valid email id.");
+        const errorMessage = "Enter a valid email id.";
+        setAuthError(errorMessage);
+        showMessage(errorMessage);
         return;
       }
       if (!isEmail && phone.length !== 10) {
-        showMessage("Phone number must be 10 digits.");
+        const errorMessage = "Phone number must be 10 digits.";
+        setAuthError(errorMessage);
+        showMessage(errorMessage);
         return;
       }
       setAuthAction("register");
@@ -2960,7 +2969,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           successMessage: "CinchPOS account created."
         });
       } catch (error) {
-        showMessage(error instanceof Error ? error.message : "Could not create account.");
+        const errorMessage = error instanceof Error ? error.message : "Could not create account.";
+        setAuthError(errorMessage);
+        showMessage(errorMessage);
       } finally {
         setAuthBusy(false);
         setAuthAction("");
@@ -2970,7 +2981,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
     const identifier = cleanText(authForm.identifier || authForm.otpIdentifier || authForm.customerId);
     if (!identifier || !password) {
-      showMessage("Enter email id or phone number and password.");
+      const errorMessage = "Enter your username, email id, or phone number and password.";
+      setAuthError(errorMessage);
+      showMessage(errorMessage);
       return;
     }
     setAuthAction("login");
@@ -2981,7 +2994,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         successMessage: "Logged in successfully."
       });
     } catch (error) {
-      showMessage(error instanceof Error ? error.message : "Login failed.");
+      const errorMessage = error instanceof Error ? error.message : "Login failed.";
+      setAuthError(errorMessage);
+      showMessage(errorMessage);
     } finally {
       setAuthBusy(false);
       setAuthAction("");
@@ -6622,13 +6637,14 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
               </form>
             ) : (
               <form className="auth-form auth-form-single" onSubmit={submitCinchAccountAuth}>
-                <label>Email ID or Phone Number
-                  <input type="text" autoComplete="email tel" value={authForm.identifier} onChange={(event) => updateAuthForm("identifier", event.target.value)} placeholder="Registered email or phone number" required />
+                <label>Username, Email ID, or Phone Number
+                  <input type="text" autoComplete="username email tel" value={authForm.identifier} onChange={(event) => updateAuthForm("identifier", event.target.value)} placeholder="Registered username, email, or phone" required />
                 </label>
                 <label>Password
                   <input type="password" autoComplete="current-password" value={authForm.password} onChange={(event) => updateAuthForm("password", event.target.value)} placeholder="Enter your password" />
                 </label>
                 <button type="submit" className="button button-primary" disabled={authBusy}>{authAction === "login" ? "Checking..." : "Login"}</button>
+                {authError ? <p className="auth-error" role="alert">{authError}</p> : null}
                 <div className="auth-divider"><span>or login with OTP</span></div>
                 {authForm.otpSent ? (
                   <div className="auth-otp-block">
