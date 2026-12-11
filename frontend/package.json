@@ -75,6 +75,7 @@
     "mac": {
       "category": "public.app-category.business",
       "icon": "build/icon.icns",
+      "gatekeeperAssess": false,
       "target": [
         "dir",
         "dmg",
