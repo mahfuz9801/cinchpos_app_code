@@ -978,34 +978,71 @@ def send_email_otp(destination, code):
         return {"sent": False, "reason": "smtp_not_configured"}
 
     message = EmailMessage()
-    message["Subject"] = "Your CinchPOS login OTP"
-    message["From"] = EMAIL_OTP_FROM
+    message["Subject"] = f"Your CinchPOS login code is {code}"
+    message["From"] = f"CinchPOS <{EMAIL_OTP_FROM}>"
     message["To"] = destination
-    message.set_content(
-        "\n".join(
-            [
-                "Your CinchPOS login OTP is:",
-                "",
-                code,
-                "",
-                f"This OTP expires in {OTP_EXPIRY_MINUTES} minutes.",
-                "If you did not request this, you can ignore this email.",
-            ]
-        )
-    )
 
-    if SMTP_SECURITY in {"ssl", "smtps"}:
-        context = ssl.create_default_context()
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context, timeout=15) as smtp:
-            smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
-            smtp.send_message(message)
-    else:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
-            if SMTP_SECURITY in {"starttls", "tls"}:
-                smtp.starttls(context=ssl.create_default_context())
-            smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
-            smtp.send_message(message)
-    return {"sent": True, "reason": ""}
+    plain_body = "\n".join(
+        [
+            "Your CinchPOS login code is:",
+            "",
+            code,
+            "",
+            f"This code will expire in {OTP_EXPIRY_MINUTES} minutes.",
+            "If you did not request this login code, you can ignore this email.",
+            "",
+            f"— Sent from CinchPOS ({EMAIL_OTP_FROM})"
+        ]
+    )
+    message.set_content(plain_body)
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; }}
+    .card {{ max-width: 460px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 28px; border: 1px solid #e2e8f0; }}
+    .title {{ font-size: 20px; font-weight: bold; color: #1e293b; text-align: center; margin-bottom: 8px; }}
+    .sub {{ font-size: 14px; color: #64748b; text-align: center; margin-bottom: 24px; }}
+    .code-box {{ background: #f0fdf4; border: 2px dashed #4ade80; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 24px; }}
+    .code {{ font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #15803d; font-family: monospace; }}
+    .expiry {{ font-size: 13px; color: #64748b; text-align: center; line-height: 1.5; }}
+    .footer {{ margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 11px; color: #94a3b8; text-align: center; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="title">CinchPOS</div>
+    <div class="sub">Your One-Time Login Code</div>
+    <div class="code-box">
+      <div class="code">{code}</div>
+    </div>
+    <p class="expiry">This code expires in <strong>{OTP_EXPIRY_MINUTES} minutes</strong>.<br>Enter this code in your CinchPOS desktop login screen to sign in.</p>
+    <div class="footer">
+      Sent from {EMAIL_OTP_FROM} &bull; CinchPOS Retail Billing & ERP
+    </div>
+  </div>
+</body>
+</html>"""
+    message.add_alternative(html_body, subtype="html")
+
+    try:
+        if SMTP_SECURITY in {"ssl", "smtps"}:
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context, timeout=15) as smtp:
+                smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+                if SMTP_SECURITY in {"starttls", "tls"}:
+                    smtp.starttls(context=ssl.create_default_context())
+                smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+                smtp.send_message(message)
+        return {"sent": True, "reason": ""}
+    except Exception as exc:
+        print(f"[OTP EMAIL ERROR] Failed to send email via {SMTP_HOST}:{SMTP_PORT} as {SMTP_USERNAME}: {exc}")
+        return {"sent": False, "reason": str(exc)}
 
 
 def send_sms_otp(destination, code):
@@ -2516,11 +2553,10 @@ def request_account_otp():
         if not account_row or account_row["status"] != "Active":
             return jsonify(
                 {
-                    "ok": True,
-                    "message": "If an active CinchPOS account matches this detail, an OTP will be sent.",
-                    "expires_in_minutes": OTP_EXPIRY_MINUTES,
+                    "ok": False,
+                    "error": "No registered account found with this identifier. Please click 'Create Account' first.",
                 }
-            )
+            ), 404
 
         destination = normalize_account_email(account_row["email"]) if channel == "email" else normalize_account_phone(account_row["phone"])
         if not destination:
@@ -2536,7 +2572,10 @@ def request_account_otp():
             conn.rollback()
             if channel == "phone" and delivery["reason"] == "sms_not_configured":
                 return jsonify({"error": "Phone OTP is not configured yet. Add an SMS provider before using phone OTP."}), 503
-            return jsonify({"error": "OTP delivery is not configured. Add SMTP settings for support@cinchpos.in."}), 503
+            reason_msg = delivery.get("reason", "")
+            if reason_msg == "smtp_not_configured":
+                return jsonify({"error": f"OTP delivery is not configured. Please set CINCHPOS_SMTP_PASSWORD in backend/.env for {EMAIL_OTP_FROM}."}), 503
+            return jsonify({"error": f"Could not send email OTP from {EMAIL_OTP_FROM}: {reason_msg}"}), 503
 
         conn.commit()
 
