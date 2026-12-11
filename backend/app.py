@@ -3141,7 +3141,7 @@ def publish_online_store():
                     str(store_payload.get("logo_url") or store_payload.get("logoUrl") or "").strip(),
                     sync_token,
                     store_id,
-                ),
+                ),   
             )
         else:
             conn.execute(

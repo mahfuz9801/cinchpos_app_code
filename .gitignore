@@ -25,3 +25,7 @@ backend/*.spec
 
 frontend/tests/.tmp
 backend/tests/__pycache__
+output/
+tmp/
+backend/backups/
+*.pyc

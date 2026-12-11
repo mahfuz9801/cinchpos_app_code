@@ -104,7 +104,7 @@
     },
     "publish": {
       "provider": "generic",
-      "url": "https://7aakdg0aolddhlmb.public.blob.vercel-storage.com/updates"
+      "url": "https://cinchpos-web.web.app/updates"
     }
   }
 }

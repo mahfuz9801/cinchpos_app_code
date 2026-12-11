@@ -24,7 +24,7 @@ const FRONTEND_SCHEME = "cinchpos";
 const FRONTEND_ORIGIN = `${FRONTEND_SCHEME}://app`;
 const RUNTIME_CONFIG_PATH = "/__cinchpos_runtime.json";
 const UPDATE_FEED_URL = process.env.CINCHPOS_UPDATE_FEED_URL
-  || "https://7aakdg0aolddhlmb.public.blob.vercel-storage.com/updates";
+  || "https://cinchpos-web.web.app/updates";
 const RELEASE_MANIFEST_URL = process.env.CINCHPOS_RELEASE_MANIFEST_URL
   || `${UPDATE_FEED_URL.replace(/\/+$/, "")}/release.json`;
 const STATIC_MIME_TYPES = {
