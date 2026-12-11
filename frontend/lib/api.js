@@ -195,6 +195,13 @@ export function verifyCinchAccountOtp(payload) {
   });
 }
 
+export function verifyEmailLegitimacy(email) {
+  return fetchJSON("/api/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ email })
+  });
+}
+
 export function logoutCinchAccount() {
   return fetchJSON("/api/auth/logout", {
     method: "POST",

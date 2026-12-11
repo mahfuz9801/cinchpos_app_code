@@ -3029,7 +3029,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       }));
       showMessage(payload.delivery_warning ? `${payload.message} (${payload.delivery_warning})` : (payload.message || "OTP sent."));
     } catch (error) {
-      showMessage(error instanceof Error ? error.message : "Could not send OTP.");
+      const errMsg = error instanceof Error ? error.message : "Could not send OTP.";
+      setAuthError(errMsg);
+      showMessage(errMsg);
     } finally {
       setAuthBusy(false);
       setAuthAction("");
@@ -6630,6 +6632,26 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   <span>Special character</span>
                   <span>No spaces</span>
                 </div>
+                {authError ? (
+                  <p className="auth-error" role="alert">
+                    {authError}
+                    {authError.includes("Did you mean ") ? (
+                      <button
+                        type="button"
+                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "inherit", cursor: "pointer", fontWeight: "bold" }}
+                        onClick={() => {
+                          const match = authError.match(/Did you mean\s+([^\s?]+)/i);
+                          if (match && match[1]) {
+                            updateAuthForm("contact", match[1]);
+                            setAuthError("");
+                          }
+                        }}
+                      >
+                        Click to fix
+                      </button>
+                    ) : null}
+                  </p>
+                ) : null}
                 <div className="modal-actions auth-form-actions">
                   <button type="button" className="button button-secondary" onClick={() => (authGateActive ? setAuthFormMode("login") : closeModal())}>Cancel</button>
                   <button type="submit" className="button button-primary" disabled={authBusy}>{authAction === "register" ? "Creating..." : "Create Account"}</button>
@@ -6644,7 +6666,26 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   <input type="password" autoComplete="current-password" value={authForm.password} onChange={(event) => updateAuthForm("password", event.target.value)} placeholder="Enter your password" />
                 </label>
                 <button type="submit" className="button button-primary" disabled={authBusy}>{authAction === "login" ? "Checking..." : "Login"}</button>
-                {authError ? <p className="auth-error" role="alert">{authError}</p> : null}
+                {authError ? (
+                  <p className="auth-error" role="alert">
+                    {authError}
+                    {authError.includes("Did you mean ") ? (
+                      <button
+                        type="button"
+                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "inherit", cursor: "pointer", fontWeight: "bold" }}
+                        onClick={() => {
+                          const match = authError.match(/Did you mean\s+([^\s?]+)/i);
+                          if (match && match[1]) {
+                            updateAuthForm("identifier", match[1]);
+                            setAuthError("");
+                          }
+                        }}
+                      >
+                        Click to fix
+                      </button>
+                    ) : null}
+                  </p>
+                ) : null}
                 <div className="auth-divider"><span>or login with OTP</span></div>
                 {authForm.otpSent ? (
                   <div className="auth-otp-block">

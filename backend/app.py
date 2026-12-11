@@ -12,6 +12,8 @@ from functools import wraps
 import json
 import re
 import secrets
+import socket
+import subprocess
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
@@ -420,6 +422,133 @@ def account_username_from_payload(data):
 
 def normalize_account_email(value):
     return str(value or "").strip().lower()
+
+
+DISPOSABLE_DOMAINS = {
+    "mailinator.com", "10minutemail.com", "tempmail.com", "temp-mail.org",
+    "guerrillamail.com", "yopmail.com", "trashmail.com", "throwawaymail.com",
+    "sharklasers.com", "getairmail.com", "dispostable.com", "fakeinbox.com",
+    "mytemp.email", "mohmal.com", "inboxkitten.com", "crazymailing.com",
+    "generator.email", "burnermail.io", "dropmail.me", "getnada.com",
+    "tempail.com", "trashmail.net", "nada.ltd", "tempmailo.com"
+}
+
+COMMON_DOMAIN_TYPOS = {
+    "gmai.com": "gmail.com",
+    "gamil.com": "gmail.com",
+    "gmial.com": "gmail.com",
+    "gmaill.com": "gmail.com",
+    "yaho.com": "yahoo.com",
+    "yahooo.com": "yahoo.com",
+    "hotmial.com": "hotmail.com",
+    "hotmai.com": "hotmail.com",
+    "outlok.com": "outlook.com",
+    "outloo.com": "outlook.com",
+    "iclod.com": "icloud.com",
+    "icoud.com": "icloud.com",
+}
+
+_EMAIL_DOMAIN_CACHE = {}
+
+
+def verify_email_legitimacy(email_string):
+    email = normalize_account_email(email_string)
+    suggestion = None
+    if not email:
+        return {
+            "valid": False,
+            "error": "Email address cannot be empty.",
+            "suggestion": None
+        }
+
+    # 1. Syntax check
+    EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
+    if not re.match(EMAIL_REGEX, email) or ".." in email or len(email) > 254:
+        return {
+            "valid": False,
+            "error": "Please enter a valid email format (e.g. name@example.com).",
+            "suggestion": None
+        }
+
+    local_part, domain = email.rsplit("@", 1)
+    if not local_part or len(local_part) > 64 or not domain or "." not in domain:
+        return {
+            "valid": False,
+            "error": "Invalid email local or domain format.",
+            "suggestion": None
+        }
+
+    tld = domain.rsplit(".", 1)[-1]
+    if len(tld) < 2 or not tld.isalpha():
+        return {
+            "valid": False,
+            "error": f"Invalid email domain extension (.{tld}).",
+            "suggestion": None
+        }
+
+    # 2. Typo suggestion
+    if domain in COMMON_DOMAIN_TYPOS:
+        suggested_domain = COMMON_DOMAIN_TYPOS[domain]
+        suggestion = f"{local_part}@{suggested_domain}"
+        return {
+            "valid": False,
+            "error": f"Did you mean {suggestion}?",
+            "domain": domain,
+            "suggestion": suggestion
+        }
+
+    # 3. Disposable email check
+    if domain in DISPOSABLE_DOMAINS:
+        return {
+            "valid": False,
+            "error": "Temporary and disposable email addresses are not accepted.",
+            "suggestion": None
+        }
+
+    # 4. Check domain cache
+    if domain in _EMAIL_DOMAIN_CACHE:
+        is_legit, err_msg = _EMAIL_DOMAIN_CACHE[domain]
+        return {
+            "valid": is_legit,
+            "error": err_msg,
+            "domain": domain,
+            "suggestion": suggestion
+        }
+
+    # 5. Check MX records via nslookup (cross-platform macOS, Windows, Linux)
+    is_legit = False
+    err_msg = ""
+    try:
+        res = subprocess.run(["nslookup", "-q=mx", domain], capture_output=True, text=True, timeout=3)
+        stdout = res.stdout.lower()
+        if "mail exchanger" in stdout and "mail exchanger = 0 ." not in stdout:
+            is_legit = True
+        elif "nxdomain" in stdout or "can't find" in stdout or "server can't find" in stdout:
+            is_legit = False
+            err_msg = f"The domain '{domain}' does not exist or has no DNS records."
+    except Exception:
+        pass
+
+    # If MX lookup was inconclusive, verify domain reaches real IP address
+    if not is_legit and not err_msg:
+        try:
+            socket.getaddrinfo(domain, None)
+            is_legit = True
+        except (socket.gaierror, Exception):
+            is_legit = False
+            err_msg = f"The domain '{domain}' does not exist or cannot receive mail."
+
+    # Cache result
+    if len(_EMAIL_DOMAIN_CACHE) > 1000:
+        _EMAIL_DOMAIN_CACHE.clear()
+    _EMAIL_DOMAIN_CACHE[domain] = (is_legit, err_msg)
+
+    return {
+        "valid": is_legit,
+        "error": err_msg if not is_legit else "",
+        "domain": domain,
+        "suggestion": suggestion
+    }
 
 
 def normalize_account_phone(value):
@@ -2358,8 +2487,11 @@ def register_customer_account():
     phone = normalize_account_phone(data.get("phone") or (contact if "@" not in contact else ""))
     if not business_name:
         return jsonify({"error": "Business name is required."}), 400
-    if email and "@" not in email:
-        return jsonify({"error": "Enter a valid email id."}), 400
+    if email:
+        validation = verify_email_legitimacy(email)
+        if not validation["valid"]:
+            err = validation.get("error") or "Enter a valid email id."
+            return jsonify({"error": err, "email_validation": validation}), 400
     if phone and len(phone) != 10:
         return jsonify({"error": "Enter a valid 10 digit phone number."}), 400
     if not email and not phone:
@@ -2552,6 +2684,12 @@ def request_account_otp():
     if not channel:
         channel = "email" if "@" in identifier_value else "phone"
 
+    if channel == "email":
+        validation = verify_email_legitimacy(identifier_value)
+        if not validation["valid"]:
+            err = validation.get("error") or "Please enter a valid email address."
+            return jsonify({"error": err, "email_validation": validation}), 400
+
     with closing(get_connection()) as conn:
         ensure_auth_schema(conn)
         account_row = find_account_for_login_identifier(conn, identifier_value)
@@ -2674,6 +2812,16 @@ def verify_account_otp():
             "configured": True,
         }
     )
+
+
+@app.route("/api/auth/verify-email", methods=["POST"])
+def check_email_legitimacy():
+    data = request.get_json() or {}
+    email = str(data.get("email") or data.get("identifier") or "").strip()
+    result = verify_email_legitimacy(email)
+    if not result["valid"]:
+        return jsonify({"ok": False, **result}), 400
+    return jsonify({"ok": True, **result})
 
 
 @app.route("/api/auth/otp/test-smtp", methods=["POST"])
