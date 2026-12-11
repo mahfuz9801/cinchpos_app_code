@@ -63,6 +63,11 @@ def load_env_file(env_path):
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 load_env_file(os.path.join(BACKEND_DIR, ".env"))
 load_env_file(os.getenv("CINCHPOS_ENV_FILE", "").strip())
+if os.getenv("DATABASE_PATH"):
+    db_env = os.path.join(os.path.dirname(os.path.abspath(os.getenv("DATABASE_PATH"))), ".env")
+    load_env_file(db_env)
+user_data_env = os.path.expanduser("~/Library/Application Support/CinchPOS/backend-data/.env")
+load_env_file(user_data_env)
 load_env_file(os.path.join(os.getcwd(), "vertex-ai.properties"))
 
 app = Flask(__name__)
@@ -2669,6 +2674,48 @@ def verify_account_otp():
             "configured": True,
         }
     )
+
+
+@app.route("/api/auth/otp/test-smtp", methods=["POST"])
+def test_smtp_configuration():
+    data = request.get_json() or {}
+    test_recipient = str(data.get("recipient") or data.get("email") or "").strip()
+    if not test_recipient:
+        return jsonify({"error": "Please provide a recipient email to send the test OTP to."}), 400
+
+    if not SMTP_HOST:
+        return jsonify({"error": "SMTP_HOST is not configured."}), 400
+    if not SMTP_PASSWORD:
+        return jsonify({
+            "error": f"CINCHPOS_SMTP_PASSWORD is missing. Please set the password for {EMAIL_OTP_FROM} in backend/.env."
+        }), 400
+
+    test_code = "123456"
+    delivery = send_email_otp(test_recipient, test_code)
+    if delivery.get("sent"):
+        return jsonify({
+            "ok": True,
+            "message": f"Success! Test email OTP sent from {EMAIL_OTP_FROM} to {test_recipient} via {SMTP_HOST}:{SMTP_PORT}.",
+            "details": {
+                "from": EMAIL_OTP_FROM,
+                "host": SMTP_HOST,
+                "port": SMTP_PORT,
+                "security": SMTP_SECURITY,
+                "username": SMTP_USERNAME
+            }
+        })
+    else:
+        return jsonify({
+            "ok": False,
+            "error": f"SMTP sending failed: {delivery.get('reason')}",
+            "details": {
+                "from": EMAIL_OTP_FROM,
+                "host": SMTP_HOST,
+                "port": SMTP_PORT,
+                "security": SMTP_SECURITY,
+                "username": SMTP_USERNAME
+            }
+        }), 502
 
 
 @app.route("/api/auth/logout", methods=["POST"])

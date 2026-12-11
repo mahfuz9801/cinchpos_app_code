@@ -1415,10 +1415,13 @@ async function ensureBackend() {
     const command = bundledWindowsPython || backendExecutable || process.env.PYTHON || "python3";
     const args = backendExecutable ? [] : ["app.py"];
 
+    const userEnvPath = path.join(path.dirname(liveDatabasePath), ".env");
     const backendProcess = spawnManaged(command, args, {
       cwd: backendDir,
       env: {
+        ...process.env,
         DATABASE_PATH: liveDatabasePath,
+        CINCHPOS_ENV_FILE: userEnvPath,
         HOST: FRONTEND_HOST,
         PORT: String(runtimeConfig.backendPort),
         FLASK_DEBUG: "0"
