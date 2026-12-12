@@ -450,31 +450,51 @@ function findMacApplication(rootDir) {
   return "";
 }
 
-function scheduleMacZipInstall(zipPath) {
+function scheduleMacPackageInstall(packagePath) {
   const installRoot = fs.mkdtempSync(path.join(getAppDataDir(), "pending-mac-update-"));
-  const extractionRoot = path.join(installRoot, "package");
-  fs.mkdirSync(extractionRoot, { recursive: true });
-  const unzipResult = spawnSync("/usr/bin/ditto", ["-x", "-k", zipPath, extractionRoot], { encoding: "utf8" });
-  if (unzipResult.status !== 0) {
-    throw new Error(`Could not unpack the macOS update. ${(unzipResult.stderr || "").trim()}`.trim());
-  }
-  const replacementApp = findMacApplication(extractionRoot);
-  if (!replacementApp) {
-    throw new Error("The macOS update package does not contain CinchPOS.app.");
-  }
-
   const runningApp = path.resolve(app.getPath("exe"), "..", "..", "..");
   const installParent = path.dirname(runningApp);
   fs.accessSync(installParent, fs.constants.W_OK);
   const scriptPath = path.join(installRoot, "install-update.sh");
-  const script = [
-    "#!/bin/zsh",
-    "sleep 1",
-    `/bin/rm -rf ${JSON.stringify(runningApp)}`,
-    `/usr/bin/ditto ${JSON.stringify(replacementApp)} ${JSON.stringify(runningApp)}`,
-    `/usr/bin/open ${JSON.stringify(runningApp)}`,
-    `/bin/rm -rf ${JSON.stringify(installRoot)}`
-  ].join("\n");
+
+  let script = "";
+  if (/\.dmg$/i.test(packagePath)) {
+    const mountPoint = path.join(installRoot, "mnt");
+    fs.mkdirSync(mountPoint, { recursive: true });
+    script = [
+      "#!/bin/zsh",
+      "sleep 1",
+      `hdiutil attach -nobrowse -readonly ${JSON.stringify(packagePath)} -mountpoint ${JSON.stringify(mountPoint)} > /dev/null 2>&1`,
+      `if [ -d ${JSON.stringify(path.join(mountPoint, "CinchPOS.app"))} ]; then`,
+      `  /bin/rm -rf ${JSON.stringify(runningApp)}`,
+      `  /usr/bin/ditto ${JSON.stringify(path.join(mountPoint, "CinchPOS.app"))} ${JSON.stringify(runningApp)}`,
+      `fi`,
+      `hdiutil detach ${JSON.stringify(mountPoint)} -force > /dev/null 2>&1`,
+      `/usr/bin/open ${JSON.stringify(runningApp)}`,
+      `/bin/rm -rf ${JSON.stringify(installRoot)}`
+    ].join("\n");
+  } else {
+    const extractionRoot = path.join(installRoot, "package");
+    fs.mkdirSync(extractionRoot, { recursive: true });
+    const unzipResult = spawnSync("/usr/bin/ditto", ["-x", "-k", packagePath, extractionRoot], { encoding: "utf8" });
+    if (unzipResult.status !== 0) {
+      throw new Error(`Could not unpack the macOS update. ${(unzipResult.stderr || "").trim()}`.trim());
+    }
+    const replacementApp = findMacApplication(extractionRoot);
+    if (!replacementApp) {
+      throw new Error("The macOS update package does not contain CinchPOS.app.");
+    }
+
+    script = [
+      "#!/bin/zsh",
+      "sleep 1",
+      `/bin/rm -rf ${JSON.stringify(runningApp)}`,
+      `/usr/bin/ditto ${JSON.stringify(replacementApp)} ${JSON.stringify(runningApp)}`,
+      `/usr/bin/open ${JSON.stringify(runningApp)}`,
+      `/bin/rm -rf ${JSON.stringify(installRoot)}`
+    ].join("\n");
+  }
+
   fs.writeFileSync(scriptPath, script, { mode: 0o700 });
   runDetached("/bin/zsh", [scriptPath]);
 }
@@ -778,17 +798,30 @@ async function installUpdate() {
   }
 
   if (updateState.downloadPath && fs.existsSync(updateState.downloadPath)) {
-    if (process.platform === "darwin" && /\.zip$/i.test(updateState.downloadPath)) {
-      scheduleMacZipInstall(updateState.downloadPath);
+    if (process.platform === "darwin" && (/\.zip$/i.test(updateState.downloadPath) || /\.dmg$/i.test(updateState.downloadPath))) {
+      scheduleMacPackageInstall(updateState.downloadPath);
       setUpdateState({
         status: "installing",
-        message: "Installing the update and restarting CinchPOS...",
+        message: "Applying update and restarting CinchPOS automatically...",
         canInstall: false,
         source: "manifest"
       });
-      setTimeout(() => app.quit(), 200);
-      return { ok: true, mode: "mac-zip" };
+      setTimeout(() => app.quit(), 300);
+      return { ok: true, mode: "mac-auto-replace" };
     }
+
+    if (process.platform === "win32" && /\.exe$/i.test(updateState.downloadPath)) {
+      runDetached(updateState.downloadPath, ["/S"]);
+      setUpdateState({
+        status: "installing",
+        message: "Applying update in background and restarting CinchPOS...",
+        canInstall: false,
+        source: "manifest"
+      });
+      setTimeout(() => app.quit(), 300);
+      return { ok: true, mode: "windows-silent" };
+    }
+
     const result = await shell.openPath(updateState.downloadPath);
     if (result) {
       throw new Error(result);

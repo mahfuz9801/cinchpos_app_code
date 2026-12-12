@@ -9389,7 +9389,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         const updateBusy = updateStatus === "checking" || updateStatus === "downloading";
         const canDownloadUpdate = updateStatus === "available";
         const canInstallUpdate = Boolean(desktopUpdateState.canInstall || updateStatus === "downloaded");
-        const updateApplyLabel = desktopUpdateState.source === "manifest" ? "Open Manual Update" : "Restart & Update";
+        const updateApplyLabel = "Restart & Update";
         return (
           <section className="settings-section">
             <h4>App Info</h4>
