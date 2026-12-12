@@ -59,8 +59,27 @@ let frontendProtocolRegistered = false;
 const runtimeConfig = {
   backendPort: DEFAULT_BACKEND_PORT
 };
+function getAppVersion() {
+  try {
+    const pkgPath = path.join(__dirname, "..", "package.json");
+    if (fs.existsSync(pkgPath)) {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      if (pkg.version) {
+        return pkg.version;
+      }
+    }
+  } catch {}
+  return app.isPackaged ? app.getVersion() : "1.0.18";
+}
+
+const APP_VERSION = getAppVersion();
+app.setName(APP_NAME);
+try {
+  app.setVersion(APP_VERSION);
+} catch {}
+
 const updateState = {
-  currentVersion: app.getVersion(),
+  currentVersion: APP_VERSION,
   status: "idle",
   message: "CinchPOS will check for updates after startup.",
   updateInfo: null,
@@ -278,7 +297,7 @@ async function getMeasuredThermalPageSize(printWindow, fallbackPageSize = {}) {
 function cloneUpdateState() {
   return {
     ...updateState,
-    currentVersion: app.getVersion(),
+    currentVersion: APP_VERSION,
     feedUrl: UPDATE_FEED_URL,
     manifestUrl: RELEASE_MANIFEST_URL,
     packaged: app.isPackaged
@@ -286,7 +305,7 @@ function cloneUpdateState() {
 }
 
 function setUpdateState(patch = {}) {
-  Object.assign(updateState, patch, { currentVersion: app.getVersion() });
+  Object.assign(updateState, patch, { currentVersion: APP_VERSION });
   const payload = cloneUpdateState();
   BrowserWindow.getAllWindows().forEach((targetWindow) => {
     if (!targetWindow.isDestroyed()) {
@@ -376,7 +395,7 @@ function requestUrl(url, redirectCount = 0) {
     const client = String(url || "").startsWith("https:") ? https : http;
     const request = client.get(url, {
       headers: {
-        "User-Agent": `${APP_NAME}/${app.getVersion()}`
+        "User-Agent": `${APP_NAME}/${APP_VERSION}`
       }
     }, (response) => {
       const statusCode = response.statusCode || 0;
@@ -504,10 +523,10 @@ async function checkFallbackRelease() {
   if (!remoteVersion) {
     throw new Error("Update manifest is missing a version.");
   }
-  if (compareVersions(remoteVersion, app.getVersion()) <= 0) {
+  if (compareVersions(remoteVersion, APP_VERSION) <= 0) {
     return setUpdateState({
       status: "no-update",
-      message: `CinchPOS is up to date. Current version ${app.getVersion()}.`,
+      message: `CinchPOS is up to date. Current version ${APP_VERSION}.`,
       updateInfo: { version: remoteVersion, releaseDate: manifest.releaseDate || "", notes: manifest.notes || [] },
       progress: null,
       downloadPath: "",
@@ -630,7 +649,7 @@ function configureAutoUpdater() {
   autoUpdater.on("update-not-available", (info) => {
     setUpdateState({
       status: "no-update",
-      message: `CinchPOS is up to date. Current version ${app.getVersion()}.`,
+      message: `CinchPOS is up to date. Current version ${APP_VERSION}.`,
       updateInfo: info,
       progress: null,
       downloadPath: "",
