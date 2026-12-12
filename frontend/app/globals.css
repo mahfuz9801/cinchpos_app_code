@@ -4001,6 +4001,151 @@ body[data-appearance="dark"] .inventory-smart-button strong {
     color: var(--muted);
 }
 
+.online-orders-container {
+    display: grid;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.online-order-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.online-order-card:hover {
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+}
+
+.online-order-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+}
+
+.online-order-id {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text-dark);
+}
+
+.online-order-date {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.online-order-body {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+}
+
+.online-order-customer strong {
+    font-size: 14px;
+    display: block;
+    margin-bottom: 4px;
+}
+
+.online-order-customer p {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 2px 0;
+}
+
+.online-order-items-list {
+    background: #f8fafc;
+    border-radius: 8px;
+    padding: 10px;
+    font-size: 13px;
+}
+
+.online-order-item-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    border-bottom: 1px dashed var(--line);
+}
+
+.online-order-item-row:last-child {
+    border-bottom: none;
+}
+
+.online-order-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+}
+
+.online-order-total {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--green);
+}
+
+.online-order-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.status-badge-placed {
+    background: #e0f2fe;
+    color: #0369a1;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-badge-confirmed {
+    background: #fef3c7;
+    color: #b45309;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-badge-shipped {
+    background: #ede9fe;
+    color: #6d28d9;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-badge-delivered {
+    background: #dcfce7;
+    color: #15803d;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.status-badge-cancelled {
+    background: #fee2e2;
+    color: #b91c1c;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
 .pos-preview-panel {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);

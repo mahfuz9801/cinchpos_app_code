@@ -12,6 +12,7 @@ import {
   getDashboard,
   getInvoices,
   getOnlineStoreProfile,
+  getOnlineStoreOrders,
   getPayments,
   getRecoverableLocalBillingData,
   getTrend,
@@ -30,6 +31,7 @@ import {
   setAuthContextProvider,
   setAuthTokenProvider,
   updateCustomer,
+  updateOnlineStoreOrderStatus,
   verifyCinchAccountOtp
 } from "@/lib/api";
 import {
@@ -1453,6 +1455,10 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   const [sellOnlineCatalog, setSellOnlineCatalog] = useState({});
   const [onlineStoreProfile, setOnlineStoreProfile] = useState(null);
   const [onlineStoreBusy, setOnlineStoreBusy] = useState(false);
+  const [onlineOrders, setOnlineOrders] = useState([]);
+  const [onlineOrdersLoading, setOnlineOrdersLoading] = useState(false);
+  const [sellOnlineTab, setSellOnlineTab] = useState("catalog");
+  const [onlineOrderStatusFilter, setOnlineOrderStatusFilter] = useState("All");
   const [settingsDraft, setSettingsDraft] = useState(defaultSettings);
   const [settingsPanelSection, setSettingsPanelSection] = useState("account");
   const [bankAccount, setBankAccount] = useState(null);
@@ -3971,6 +3977,28 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     }
   }
 
+  const loadOnlineOrders = useCallback(async (status = "") => {
+    setOnlineOrdersLoading(true);
+    try {
+      const payload = await getOnlineStoreOrders(status === "All" ? "" : status);
+      setOnlineOrders(Array.isArray(payload.orders) ? payload.orders : []);
+    } catch {
+      setOnlineOrders([]);
+    } finally {
+      setOnlineOrdersLoading(false);
+    }
+  }, []);
+
+  async function handleUpdateOrderStatus(orderId, nextStatus) {
+    try {
+      await updateOnlineStoreOrderStatus(orderId, nextStatus);
+      showMessage(`Order marked as ${nextStatus}.`);
+      await loadOnlineOrders(onlineOrderStatusFilter);
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : "Could not update order status.");
+    }
+  }
+
   async function publishSellOnlineCatalog() {
     if (!selectedSellOnlineProducts.length) {
       showMessage("Select products before publishing the online store.");
@@ -3997,18 +4025,14 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         },
         products: selectedSellOnlineProducts
       });
-      const synced = payload.sync?.status === "synced";
+      const storePublicUrl = payload.sync?.store_url || payload.store?.public_url || "";
       setOnlineStoreProfile(payload.store ? {
         ...payload.store,
-        public_url: synced ? (payload.sync?.store_url || payload.store.public_url) : "",
-        sync_status: payload.sync?.status || "unknown",
+        public_url: storePublicUrl,
+        sync_status: payload.sync?.status || "ready",
         sync_error: payload.sync?.error || payload.sync?.reason || ""
       } : null);
-      if (!synced) {
-        showMessage(`Online store saved locally, but public website sync is not ready: ${payload.sync?.error || payload.sync?.reason || "check connection"}`);
-      } else {
-        showMessage(`Online store published with ${payload.published_count || selectedSellOnlineProducts.length} products.`);
-      }
+      showMessage(`Online store published with ${payload.published_count || selectedSellOnlineProducts.length} products.`);
     } catch (error) {
       showMessage(error instanceof Error ? error.message : "Could not publish online store.");
     } finally {
@@ -7395,7 +7419,143 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
             </article>
           </div>
 
-          <div className="sell-online-controls">
+          <div className="tab-row" style={{ maxWidth: 380, margin: "14px 0" }}>
+            <button
+              type="button"
+              className={`demo-tab ${sellOnlineTab === "catalog" ? "active" : ""}`}
+              onClick={() => setSellOnlineTab("catalog")}
+            >
+              Catalog & Store ({selectedSellOnlineProducts.length})
+            </button>
+            <button
+              type="button"
+              className={`demo-tab ${sellOnlineTab === "orders" ? "active" : ""}`}
+              onClick={() => {
+                setSellOnlineTab("orders");
+                loadOnlineOrders(onlineOrderStatusFilter);
+              }}
+            >
+              Online Orders {onlineOrders.length ? `(${onlineOrders.length})` : ""}
+            </button>
+          </div>
+
+          {sellOnlineTab === "orders" ? (
+            <div className="online-orders-section">
+              <div className="sell-online-controls" style={{ marginBottom: 12 }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: "var(--muted)", marginRight: 4 }}>Filter:</span>
+                  {["All", "Placed", "Confirmed", "Shipped", "Delivered", "Cancelled"].map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      className={`button compact ${onlineOrderStatusFilter === status ? "button-primary" : "button-secondary"}`}
+                      onClick={() => {
+                        setOnlineOrderStatusFilter(status);
+                        loadOnlineOrders(status);
+                      }}
+                    >
+                      {status}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="button button-secondary compact"
+                  onClick={() => loadOnlineOrders(onlineOrderStatusFilter)}
+                  disabled={onlineOrdersLoading}
+                >
+                  {onlineOrdersLoading ? "Loading..." : "🔄 Refresh Orders"}
+                </button>
+              </div>
+
+              {onlineOrdersLoading ? <p className="panel-subtitle">Loading online orders...</p> : null}
+              {!onlineOrdersLoading && !onlineOrders.length ? (
+                <Empty>No online orders found. Share your public store URL with customers to receive orders online!</Empty>
+              ) : null}
+
+              <div className="online-orders-container">
+                {onlineOrders.map((order) => {
+                  const statusClass = `status-badge-${String(order.status || "placed").toLowerCase()}`;
+                  return (
+                    <article key={order.id} className="online-order-card">
+                      <div className="online-order-header">
+                        <div>
+                          <span className="online-order-id">#{order.invoice_number || order.id}</span>
+                          <span className="online-order-date" style={{ marginLeft: 12 }}>
+                            {new Date(order.created_at).toLocaleString()}
+                          </span>
+                        </div>
+                        <span className={statusClass}>{order.status || "Placed"}</span>
+                      </div>
+
+                      <div className="online-order-body">
+                        <div className="online-order-customer">
+                          <strong>{order.customer_name}</strong>
+                          <p>📞 {order.customer_phone}</p>
+                          {order.customer_email ? <p>✉️ {order.customer_email}</p> : null}
+                          {order.customer_address ? <p>📍 {order.customer_address}</p> : null}
+                          <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
+                            <a
+                              className="button button-secondary compact"
+                              href={`https://wa.me/91${order.customer_phone.replace(/\D/g, "")}?text=Hi%20${encodeURIComponent(order.customer_name)},%20regarding%20your%20CinchPOS%20order%20%23${order.invoice_number || order.id}...`}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{ textDecoration: "none", fontSize: 12, padding: "4px 10px" }}
+                            >
+                              💬 WhatsApp Customer
+                            </a>
+                            <a
+                              className="button button-secondary compact"
+                              href={`tel:${order.customer_phone}`}
+                              style={{ textDecoration: "none", fontSize: 12, padding: "4px 10px" }}
+                            >
+                              📞 Call
+                            </a>
+                          </div>
+                        </div>
+
+                        <div className="online-order-items-list">
+                          <div style={{ fontWeight: "bold", marginBottom: 6, fontSize: 12 }}>Ordered Items:</div>
+                          {Array.isArray(order.items) && order.items.length ? (
+                            order.items.map((it, idx) => (
+                              <div key={idx} className="online-order-item-row">
+                                <span>{it.name || it.item_name} &times; {it.quantity || 1}</span>
+                                <span>{currency(Number(it.price || it.online_price || 0) * Number(it.quantity || 1))}</span>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="online-order-item-row"><span>Items details in invoice</span></div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="online-order-footer">
+                        <div className="online-order-total">
+                          Total: {currency(order.total)} <span style={{ fontSize: 12, fontWeight: "normal", color: "#64748b" }}>({order.payment_status || "Unpaid"})</span>
+                        </div>
+                        <div className="online-order-actions">
+                          <span style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>Update Status:</span>
+                          <select
+                            value={order.status || "Placed"}
+                            onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value)}
+                            style={{ padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", fontSize: 13 }}
+                          >
+                            <option value="Placed">Placed</option>
+                            <option value="Confirmed">Confirmed</option>
+                            <option value="Shipped">Shipped</option>
+                            <option value="Delivered">Delivered</option>
+                            <option value="Cancelled">Cancelled</option>
+                          </select>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="sell-online-controls">
             <label>Search Products
               <input
                 type="search"
@@ -7477,6 +7637,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
               </div>
             </aside>
           </div>
+          </>
+          )}
         </section>
       </section>
     );

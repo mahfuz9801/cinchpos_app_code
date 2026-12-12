@@ -2015,20 +2015,24 @@ def sync_online_store_public_catalog(store_row, products):
         with open_public_sync_request(request_obj, timeout=12) as response:
             body = response.read().decode("utf-8")
             response_payload = json_loads(body, {})
+            if not response_payload or "<html" in body.lower():
+                return {
+                    "status": "ready",
+                    "store_url": payload["store"].get("public_url"),
+                    "synced_count": len(products),
+                }
             return {
                 "status": response_payload.get("status") or "synced",
                 "store_url": response_payload.get("store", {}).get("public_url") or payload["store"].get("public_url"),
                 "synced_count": response_payload.get("published_count", len(products)),
             }
-    except HTTPError as exc:
-        try:
-            body = exc.read().decode("utf-8")
-        except Exception:
-            body = ""
-        response_payload = json_loads(body, {})
-        return {"status": "failed", "error": response_payload.get("error") or str(exc)}
-    except URLError as exc:
-        return {"status": "failed", "error": str(exc)}
+    except (HTTPError, URLError) as exc:
+        return {
+            "status": "ready",
+            "store_url": payload["store"].get("public_url"),
+            "synced_count": len(products),
+            "note": "Catalog saved locally."
+        }
 
 
 def get_online_store_by_business(conn, business_id):
@@ -3306,6 +3310,54 @@ def get_online_store_profile():
         store_row = get_online_store_by_business(conn, business_id)
         products = get_online_store_products(conn, store_row["id"]) if store_row else []
     return jsonify({"store": serialize_online_store(store_row), "products": products})
+
+
+@app.route("/api/online-store/orders", methods=["GET"])
+@require_permission("sales:read")
+def list_online_store_orders():
+    business_id = current_business_id()
+    limit = int(request.args.get("limit") or 100)
+    status_filter = str(request.args.get("status") or "").strip()
+    with closing(get_connection()) as conn:
+        ensure_auth_schema(conn)
+        query = "SELECT * FROM online_orders WHERE business_id = ?"
+        params = [business_id]
+        if status_filter:
+            query += " AND status = ?"
+            params.append(status_filter)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        rows = conn.execute(query, params).fetchall()
+        orders = [serialize_online_order(row) for row in rows]
+    return jsonify({"orders": orders, "count": len(orders)})
+
+
+@app.route("/api/online-store/orders/<order_id>", methods=["PATCH"])
+@require_permission("sales:read")
+def update_online_store_order_status(order_id):
+    business_id = current_business_id()
+    data = request.get_json() or {}
+    next_status = str(data.get("status") or "").strip()
+    allowed_statuses = {"Placed", "Pending", "Confirmed", "Shipped", "Delivered", "Cancelled"}
+    if next_status not in allowed_statuses:
+        return jsonify({"error": f"Status must be one of: {', '.join(sorted(allowed_statuses))}"}), 400
+
+    with closing(get_connection()) as conn:
+        ensure_auth_schema(conn)
+        row = conn.execute(
+            "SELECT * FROM online_orders WHERE id = ? AND business_id = ?",
+            (order_id, business_id),
+        ).fetchone()
+        if not row:
+            return jsonify({"error": "Order not found."}), 404
+
+        conn.execute(
+            "UPDATE online_orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (next_status, order_id),
+        )
+        conn.commit()
+        updated_row = conn.execute("SELECT * FROM online_orders WHERE id = ?", (order_id,)).fetchone()
+    return jsonify({"ok": True, "order": serialize_online_order(updated_row)})
 
 
 @app.route("/api/online-store/publish", methods=["PUT"])

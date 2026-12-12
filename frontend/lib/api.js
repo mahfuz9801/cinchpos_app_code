@@ -279,6 +279,18 @@ export function getOnlineStoreProfile() {
   return fetchJSON("/api/online-store/profile");
 }
 
+export function getOnlineStoreOrders(status = "") {
+  const query = status ? `?status=${encodeURIComponent(status)}` : "";
+  return fetchJSON(`/api/online-store/orders${query}`);
+}
+
+export function updateOnlineStoreOrderStatus(orderId, status) {
+  return fetchJSON(`/api/online-store/orders/${encodeURIComponent(orderId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status })
+  });
+}
+
 export function publishOnlineStore(payload) {
   return fetchJSON("/api/online-store/publish", {
     method: "PUT",
