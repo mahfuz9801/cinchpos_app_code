@@ -6659,12 +6659,13 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   <span>No spaces</span>
                 </div>
                 {authError ? (
-                  <p className="auth-error" role="alert">
-                    {authError}
+                  <div className="auth-error" role="alert" style={{ marginTop: 12, padding: "10px 14px", background: "#fef2f2", border: "1px solid #f87171", borderRadius: 8, color: "#b91c1c", fontSize: 13, fontWeight: 600, lineHeight: 1.5, display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>⚠️</span>
+                    <span style={{ flex: 1 }}>{authError}</span>
                     {authError.includes("Did you mean ") ? (
                       <button
                         type="button"
-                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "inherit", cursor: "pointer", fontWeight: "bold" }}
+                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "#1d4ed8", cursor: "pointer", fontWeight: "bold" }}
                         onClick={() => {
                           const match = authError.match(/Did you mean\s+([^\s?]+)/i);
                           if (match && match[1]) {
@@ -6676,7 +6677,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                         Click to fix
                       </button>
                     ) : null}
-                  </p>
+                  </div>
                 ) : null}
                 <div className="modal-actions auth-form-actions">
                   <button type="button" className="button button-secondary" onClick={() => (authGateActive ? setAuthFormMode("login") : closeModal())}>Cancel</button>
@@ -6693,12 +6694,13 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 </label>
                 <button type="submit" className="button button-primary" disabled={authBusy}>{authAction === "login" ? "Checking..." : "Login"}</button>
                 {authError ? (
-                  <p className="auth-error" role="alert">
-                    {authError}
+                  <div className="auth-error" role="alert" style={{ marginTop: 12, padding: "10px 14px", background: "#fef2f2", border: "1px solid #f87171", borderRadius: 8, color: "#b91c1c", fontSize: 13, fontWeight: 600, lineHeight: 1.5, display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>⚠️</span>
+                    <span style={{ flex: 1 }}>{authError}</span>
                     {authError.includes("Did you mean ") ? (
                       <button
                         type="button"
-                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "inherit", cursor: "pointer", fontWeight: "bold" }}
+                        style={{ marginLeft: 6, textDecoration: "underline", background: "none", border: "none", color: "#1d4ed8", cursor: "pointer", fontWeight: "bold" }}
                         onClick={() => {
                           const match = authError.match(/Did you mean\s+([^\s?]+)/i);
                           if (match && match[1]) {
@@ -6710,7 +6712,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                         Click to fix
                       </button>
                     ) : null}
-                  </p>
+                  </div>
                 ) : null}
                 <div className="auth-divider"><span>or login with OTP</span></div>
                 {authForm.otpSent ? (

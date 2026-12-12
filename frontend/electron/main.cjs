@@ -962,7 +962,11 @@ function getBundledDatabasePath() {
 }
 
 function getLiveDatabasePath() {
-  return app.isPackaged ? path.join(getWritableBackendDataDir(), "database.db") : getBundledDatabasePath();
+  const writableDb = path.join(getWritableBackendDataDir(), "database.db");
+  if (fs.existsSync(writableDb)) {
+    return writableDb;
+  }
+  return app.isPackaged ? writableDb : getBundledDatabasePath();
 }
 
 function ensureWritableBackendData() {

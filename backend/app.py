@@ -2620,10 +2620,12 @@ def login_customer_account():
         migrate_customer_account_usernames(conn)
         account_row = find_account_for_login_identifier(conn, identifier)
         now_iso = datetime.now(UTC).isoformat()
-        if not account_row or account_row["status"] != "Active":
-            return jsonify({"error": "Invalid login detail or password."}), 401
+        if not account_row:
+            return jsonify({"error": f"No account found for '{identifier}'. Did you mean to click 'Create Account'?"}), 404
+        if account_row["status"] != "Active":
+            return jsonify({"error": f"Account '{identifier}' is not active (status: {account_row['status']})."}), 403
         if account_row["locked_until"] and account_row["locked_until"] > now_iso:
-            return jsonify({"error": "Account is temporarily locked. Please try again later."}), 423
+            return jsonify({"error": "Account is temporarily locked due to failed attempts. Please try again later or use OTP."}), 423
         if not verify_password(password, account_row["password_hash"]):
             next_failed_count = int(account_row["failed_login_count"] or 0) + 1
             locked_until = ""
@@ -2641,7 +2643,7 @@ def login_customer_account():
                 (next_failed_count, locked_until, account_row["id"]),
             )
             conn.commit()
-            return jsonify({"error": "Invalid login detail or password."}), 401
+            return jsonify({"error": "Incorrect password. Please re-enter your password or login with OTP below."}), 401
         conn.execute(
             """
             UPDATE customer_accounts
