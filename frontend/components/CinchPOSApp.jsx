@@ -1593,6 +1593,32 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     };
   }, []);
 
+  useEffect(() => {
+    function handleGlobalClick(e) {
+      const target = e.target.closest("button, .button, .nav-item, .settings-nav-item, .pos-match-card, .bill-tab, .chip, .record-card, .status-button, .tab-button, .auth-otp-btn");
+      if (!target || target.disabled) return;
+
+      const rect = target.getBoundingClientRect();
+      const size = Math.max(rect.width, rect.height) * 1.3;
+      const x = e.clientX - rect.left - size / 2;
+      const y = e.clientY - rect.top - size / 2;
+
+      const ripple = document.createElement("span");
+      ripple.className = "cinch-ripple";
+      ripple.style.width = ripple.style.height = `${size}px`;
+      ripple.style.left = `${x}px`;
+      ripple.style.top = `${y}px`;
+
+      target.appendChild(ripple);
+      setTimeout(() => ripple.remove(), 600);
+    }
+
+    document.addEventListener("click", handleGlobalClick, { passive: true });
+    return () => {
+      document.removeEventListener("click", handleGlobalClick);
+    };
+  }, []);
+
   const runDesktopUpdateAction = useCallback(async (action) => {
     const updates = getDesktopUpdateBridge();
     if (!updates || typeof updates[action] !== "function") {
