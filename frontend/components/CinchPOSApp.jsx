@@ -135,6 +135,7 @@ import {
   parseTransferRows,
   readFileAsDataURL,
   readFileAsText,
+  resizeProductImage,
   summarizeInventoryImport,
   transferSourceProfiles
 } from "@/lib/cinchpos/transfer";
@@ -1844,6 +1845,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         stock,
         price,
         onlinePrice,
+        imageUrl: cleanText(item.imageUrl || item.image_url),
         selected: Boolean(catalogEntry),
         searchable
       };
@@ -1869,7 +1871,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         mrp: Number(item.mrp || item.inclusivePrice || item.inclusive_price || item.price || 0),
         gstRate: Number(item.gstRate || item.gst_rate || 0),
         stock: Number(item.stock || 0),
-        imageUrl: cleanText(item.imageUrl || item.image_url)
+        imageUrl: cleanText(item.imageUrl || item.image_url),
+        image_url: cleanText(item.imageUrl || item.image_url)
       };
     }).filter(Boolean)
   ), [inventoryItems, sellOnlineCatalog]);
@@ -7096,7 +7099,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         return;
       }
       try {
-        const image = await readFileAsDataURL(file);
+        const image = await resizeProductImage(file);
         setDraft((current) => ({
           ...current,
           image_url: image,
@@ -7223,6 +7226,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         maxStockLevel: nextMaxStockLevel,
         warehouseId: cleanText(draft.warehouse_id, activeWarehouseId || "main"),
         imageUrl: cleanText(draft.image_url),
+        image_url: cleanText(draft.image_url),
         imageName: cleanText(draft.image_name),
         mrp: nextMrp,
         inclusivePrice: nextInclusivePrice,
@@ -7763,22 +7767,59 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
               {inventoryItems.length && !sellOnlineProducts.length ? <Empty>No products match this search.</Empty> : null}
               {visibleProducts.map((product) => (
                 <article className={`sell-online-card ${product.selected ? "selected" : ""}`} key={product.id}>
-                  <div className="sell-online-card-copy">
-                    <h3>{product.name || "Untitled item"}</h3>
-                    <p>Barcode {product.barcode || "Not added"}</p>
-                    <span>Offline {currency(product.price)} | Online {currency(product.onlinePrice)} | Qty {product.stock}</span>
-                    {product.stock <= 0 ? <small className="sell-online-warning">Out of stock products should stay offline.</small> : null}
+                  <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                    <div style={{ width: 48, height: 48, borderRadius: 8, background: "var(--soft)", border: "1px solid var(--border)", overflow: "hidden", display: "grid", placeItems: "center", flexShrink: 0 }}>
+                      {product.imageUrl ? (
+                        <img src={product.imageUrl} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      ) : (
+                        <span style={{ fontSize: 22 }}>📦</span>
+                      )}
+                    </div>
+                    <div className="sell-online-card-copy" style={{ flex: 1, minWidth: 0 }}>
+                      <h3 style={{ margin: 0 }}>{product.name || "Untitled item"}</h3>
+                      <p style={{ margin: "2px 0" }}>Barcode {product.barcode || "Not added"}</p>
+                      <span>Offline {currency(product.price)} | Online {currency(product.onlinePrice)} | Qty {product.stock}</span>
+                      {product.stock <= 0 ? <small className="sell-online-warning">Out of stock products should stay offline.</small> : null}
+                    </div>
                   </div>
                   {product.selected ? (
-                    <label className="sell-online-price-field">Online Price
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={sellOnlineCatalog[product.id]?.onlinePrice ?? product.price}
-                        onChange={(event) => updateSellOnlinePrice(product.id, event.target.value)}
-                      />
-                    </label>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
+                      <label className="sell-online-price-field" style={{ margin: 0 }}>Online Price
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={sellOnlineCatalog[product.id]?.onlinePrice ?? product.price}
+                          onChange={(event) => updateSellOnlinePrice(product.id, event.target.value)}
+                        />
+                      </label>
+                      <label className="button button-secondary compact" style={{ cursor: "pointer", fontSize: 12 }}>
+                        {product.imageUrl ? "Change Image" : "📷 Add Image"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="settings-hidden-input"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const resized = await resizeProductImage(file);
+                              setInventoryItems((current) => current.map((inv, idx) => {
+                                const key = getInventoryItemKey(inv, idx);
+                                if (key === product.id || String(inv.id || "") === product.id) {
+                                  return { ...inv, imageUrl: resized, image_url: resized, imageName: file.name, image_name: file.name };
+                                }
+                                return inv;
+                              }));
+                              showMessage(`Image updated for ${product.name}. Click 'Publish Online Store' to update your live site.`);
+                            } catch (err) {
+                              showMessage(err?.message || "Could not read image file.");
+                            }
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   ) : null}
                   <button
                     type="button"
