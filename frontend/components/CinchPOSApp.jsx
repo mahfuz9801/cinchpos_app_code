@@ -1835,8 +1835,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       const barcode = getInventoryBarcodeLabel(item);
       const stock = Number(item.stock || 0);
       const price = Number(item.inclusivePrice || item.inclusive_price || item.price || 0);
-      const catalogEntry = sellOnlineCatalog?.[id] || {};
-      const onlinePrice = Number(catalogEntry.onlinePrice || price || 0);
+      const catalogEntry = sellOnlineCatalog?.[id] || sellOnlineCatalog?.[String(item.id || "")] || null;
+      const isOnline = Boolean(catalogEntry || item.sellOnline || item.sell_online);
+      const onlinePrice = Number(catalogEntry?.onlinePrice || item.onlinePrice || item.online_price || price || 0);
       const searchable = normalizeKey(`${name} ${barcode} ${item.category || ""} ${item.hsn || item.hsnSac || ""}`);
       return {
         id,
@@ -1846,7 +1847,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         price,
         onlinePrice,
         imageUrl: cleanText(item.imageUrl || item.image_url),
-        selected: Boolean(catalogEntry),
+        selected: isOnline,
         searchable
       };
     }).filter((item) => !search || item.searchable.includes(search));
@@ -1854,9 +1855,20 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   const selectedSellOnlineProducts = useMemo(() => (
     inventoryItems.map((item, index) => {
       const id = getInventoryItemKey(item, index);
-      if (!sellOnlineCatalog?.[id]) {
+      const catalogEntry = sellOnlineCatalog?.[id] || sellOnlineCatalog?.[String(item.id || "")] || null;
+      const isOnline = Boolean(catalogEntry || item.sellOnline || item.sell_online);
+      if (!isOnline) {
         return null;
       }
+      const onlinePrice = Number(
+        catalogEntry?.onlinePrice ??
+        item.onlinePrice ??
+        item.online_price ??
+        item.inclusivePrice ??
+        item.inclusive_price ??
+        item.price ??
+        0
+      );
       return {
         id,
         name: getInventoryItemName(item),
@@ -1867,7 +1879,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         unit: cleanText(item.unit, "Pcs"),
         price: Number(item.inclusivePrice || item.inclusive_price || item.price || 0),
         offlinePrice: Number(item.inclusivePrice || item.inclusive_price || item.price || 0),
-        onlinePrice: Number(sellOnlineCatalog[id]?.onlinePrice || item.inclusivePrice || item.inclusive_price || item.price || 0),
+        onlinePrice,
         mrp: Number(item.mrp || item.inclusivePrice || item.inclusive_price || item.price || 0),
         gstRate: Number(item.gstRate || item.gst_rate || 0),
         stock: Number(item.stock || 0),
@@ -3982,7 +3994,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   function toggleSellOnlineProduct(productId) {
     setSellOnlineCatalog((current) => {
       const next = { ...(current || {}) };
-      if (next[productId]) {
+      const willBeOnline = !next[productId];
+      if (!willBeOnline) {
         delete next[productId];
       } else {
         const product = sellOnlineProducts.find((entry) => entry.id === productId);
@@ -3991,6 +4004,13 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           onlinePrice: Number(product?.price || 0)
         };
       }
+      setInventoryItems((currentItems) => currentItems.map((inv, idx) => {
+        const key = getInventoryItemKey(inv, idx);
+        if (key === productId || String(inv.id || "") === productId) {
+          return { ...inv, sellOnline: willBeOnline, sell_online: willBeOnline };
+        }
+        return inv;
+      }));
       return next;
     });
   }
@@ -7038,13 +7058,19 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         max_stock_level: "25",
         warehouse_id: activeWarehouseId || "main",
         image_url: "",
-        image_name: ""
+        image_name: "",
+        sell_online: false,
+        online_price: ""
       };
     }
     function buildInventoryDraft(item) {
       if (!item) {
         return makeEmptyInventoryDraft();
       }
+      const itemKey = getInventoryItemKey(item);
+      const catalogEntry = sellOnlineCatalog?.[itemKey] || sellOnlineCatalog?.[String(item.id || "")] || null;
+      const isOnline = Boolean(catalogEntry || item.sellOnline || item.sell_online);
+      const onlinePriceVal = catalogEntry?.onlinePrice ?? item.onlinePrice ?? item.online_price ?? "";
       return {
         item_name: getInventoryItemName(item),
         category: cleanText(item.category),
@@ -7069,7 +7095,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           : (item.max_stock_level !== undefined && item.max_stock_level !== null ? String(item.max_stock_level) : "25"),
         warehouse_id: cleanText(item.warehouseId || item.warehouse_id, activeWarehouseId || "main"),
         image_url: cleanText(item.imageUrl || item.image_url),
-        image_name: cleanText(item.imageName || item.image_name)
+        image_name: cleanText(item.imageName || item.image_name),
+        sell_online: isOnline,
+        online_price: onlinePriceVal ? String(onlinePriceVal) : ""
       };
     }
     const [draft, setDraft] = useState(makeEmptyInventoryDraft);
@@ -7228,6 +7256,10 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         imageUrl: cleanText(draft.image_url),
         image_url: cleanText(draft.image_url),
         imageName: cleanText(draft.image_name),
+        sellOnline: Boolean(draft.sell_online),
+        sell_online: Boolean(draft.sell_online),
+        onlinePrice: Number(draft.online_price || nextInclusivePrice),
+        online_price: Number(draft.online_price || nextInclusivePrice),
         mrp: nextMrp,
         inclusivePrice: nextInclusivePrice,
         discountPercent: calculateDiscountPercent(nextMrp, nextInclusivePrice),
@@ -7243,6 +7275,23 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           ? current.map((item) => (String(item.id || "") === String(selectedInventoryItem.id || "") ? nextItem : item))
           : [nextItem, ...current]
       ));
+      const key = String(nextItem.id);
+      const itemKey = getInventoryItemKey(nextItem);
+      setSellOnlineCatalog((current) => {
+        const next = { ...(current || {}) };
+        if (draft.sell_online) {
+          const entry = {
+            selectedAt: next[key]?.selectedAt || next[itemKey]?.selectedAt || new Date().toISOString(),
+            onlinePrice: Number(draft.online_price || nextInclusivePrice)
+          };
+          next[key] = entry;
+          if (itemKey) next[itemKey] = entry;
+        } else {
+          delete next[key];
+          if (itemKey) delete next[itemKey];
+        }
+        return next;
+      });
       setSelectedInventoryItemId(String(nextItem.id));
       const savedBarcodes = getInventoryItemBarcodes(nextItem);
       setBarcodeInputs(savedBarcodes.length ? savedBarcodes : [""]);
@@ -7416,6 +7465,40 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 </div>
                 <p className="settings-help">Select the GST rate applicable to the item/HSN or SAC. The app splits inclusive GST into CGST and SGST for intra-state billing.</p>
               </section>
+              <section className="inventory-form-section">
+                <h3>Online Store Visibility</h3>
+                <div style={{ padding: "14px 16px", borderRadius: 12, background: draft.sell_online ? "rgba(16, 185, 129, 0.08)" : "var(--soft)", border: draft.sell_online ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 10 }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", fontWeight: 700, fontSize: 14, userSelect: "none" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.sell_online)}
+                      onChange={(event) => updateDraftField("sell_online", event.target.checked)}
+                      style={{ width: 18, height: 18, accentColor: "var(--primary)", cursor: "pointer" }}
+                    />
+                    <span>Visible in Online Store</span>
+                  </label>
+                  <p className="settings-help" style={{ margin: 0, fontSize: 12 }}>
+                    {draft.sell_online
+                      ? "✓ This product and its photo will be displayed in your public online store."
+                      : "✕ Offline only. This item will remain private in local counter POS and will NOT appear on the website."}
+                  </p>
+                  {draft.sell_online ? (
+                    <label style={{ display: "grid", gap: 4, fontSize: 13, fontWeight: 700, marginTop: 4 }}>
+                      Online Price (Leave blank to use Selling Price: {currency(sellingPrice || 0)})
+                      <input
+                        name="online_price"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder={sellingPrice ? String(sellingPrice) : "0.00"}
+                        value={draft.online_price}
+                        onChange={(event) => updateDraftField("online_price", event.target.value)}
+                        style={{ maxWidth: 220 }}
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              </section>
               <div className="modal-actions inventory-form-actions">
                 {selectedInventoryItem ? <button type="button" className="button button-secondary" onClick={resetInventoryEditor}>Cancel Selection</button> : null}
                 {selectedInventoryItem ? <button
@@ -7503,7 +7586,12 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                         </div>
                           <div className="inventory-item-copy">
                             <h3>{itemName}</h3>
-                          <p className="inventory-compact-meta">Barcode {barcode}{warehouseName ? ` | ${warehouseName}` : ""}</p>
+                          <p className="inventory-compact-meta">
+                            Barcode {barcode}{warehouseName ? ` | ${warehouseName}` : ""}
+                            {Boolean(item.sellOnline || item.sell_online || sellOnlineCatalog?.[itemKey] || sellOnlineCatalog?.[String(item.id || "")]) ? (
+                              <span style={{ fontSize: 11, fontWeight: 800, color: "#059669", background: "rgba(16, 185, 129, 0.12)", padding: "2px 6px", borderRadius: 4, marginLeft: 6 }}>🌐 Online</span>
+                            ) : null}
+                          </p>
                         </div>
                         <div className="inventory-item-qty">
                           <span>Qty</span>
