@@ -4050,7 +4050,37 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
   function clearSellOnlineProducts() {
     setSellOnlineCatalog({});
+    setInventoryItems((current) => current.map((item) => ({ ...item, sellOnline: false, sell_online: false })));
     showMessage("Sell Online product selection cleared.");
+  }
+
+  function removeOutOfStockOnlineProducts() {
+    const outOfStockIds = new Set(
+      selectedSellOnlineProducts
+        .filter((product) => Number(product.stock || 0) <= 0)
+        .map((product) => product.id)
+    );
+    if (!outOfStockIds.size) {
+      showMessage("No out-of-stock products selected.");
+      return;
+    }
+    setSellOnlineCatalog((current) => {
+      const next = { ...(current || {}) };
+      outOfStockIds.forEach((id) => {
+        delete next[id];
+      });
+      return next;
+    });
+    setInventoryItems((current) => (
+      current.map((item, idx) => {
+        const key = getInventoryItemKey(item, idx);
+        if (outOfStockIds.has(key) || outOfStockIds.has(String(item.id || ""))) {
+          return { ...item, sellOnline: false, sell_online: false };
+        }
+        return item;
+      })
+    ));
+    showMessage(`Removed ${outOfStockIds.size} out-of-stock product(s) from online catalog.`);
   }
 
   async function loadOnlineStoreProfile() {
@@ -4103,31 +4133,48 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
   async function publishSellOnlineCatalog() {
     if (!selectedSellOnlineProducts.length) {
-      showMessage("Select products before publishing the online store.");
+      showMessage("Select at least one product before publishing the online store.");
       return;
     }
-    if (!settings.businessPhone && !settings.businessEmail) {
-      showMessage("Add a business phone or email in Business Management before publishing.");
-      return;
+
+    let contactPhone = settings.businessPhone || account.phone || account.businessPhone || "";
+    let contactEmail = settings.businessEmail || account.email || "";
+    let storeName = cleanText(businessName) || cleanText(settings.businessName) || cleanText(account.businessName) || "";
+
+    if (!storeName) {
+      const enteredName = window.prompt("Enter your store name for the online store:", "My CinchPOS Store");
+      if (!enteredName || !enteredName.trim()) {
+        showMessage("Store name is required to publish online.");
+        return;
+      }
+      storeName = enteredName.trim();
+      setBusinessName(storeName);
+      setSettings((current) => ({ ...current, businessName: storeName }));
     }
-    const outOfStockCount = selectedSellOnlineProducts.filter((product) => Number(product.stock || 0) <= 0).length;
-    if (outOfStockCount) {
-      showMessage(`Remove ${outOfStockCount} out-of-stock product(s) before publishing.`);
-      return;
+
+    if (!contactPhone && !contactEmail) {
+      const enteredPhone = window.prompt("Enter your store contact / WhatsApp phone number for customer orders:", "");
+      if (!enteredPhone || !enteredPhone.trim()) {
+        showMessage("A contact phone number is required so customers can place orders.");
+        return;
+      }
+      contactPhone = enteredPhone.trim();
+      setSettings((current) => ({ ...current, businessPhone: contactPhone }));
     }
+
     setOnlineStoreBusy(true);
     try {
       const payload = await publishOnlineStore({
         store: {
-          store_name: businessName,
-          contact_phone: settings.businessPhone,
-          contact_email: settings.businessEmail,
-          address: settings.businessAddress,
-          logo_url: settings.storeLogoUrl || settings.storeLogo
+          store_name: storeName,
+          contact_phone: contactPhone,
+          contact_email: contactEmail,
+          address: settings.businessAddress || "",
+          logo_url: settings.storeLogoUrl || settings.storeLogo || ""
         },
         products: selectedSellOnlineProducts
       });
-      const storePublicUrl = payload.sync?.store_url || payload.store?.public_url || "";
+      const storePublicUrl = payload.sync?.store_url || payload.store?.public_url || (payload.store?.slug ? `https://www.cinchpos.in/store/${payload.store.slug}` : "");
       setOnlineStoreProfile(payload.store ? {
         ...payload.store,
         public_url: storePublicUrl,
@@ -4135,9 +4182,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         sync_error: payload.sync?.error || payload.sync?.reason || ""
       } : null);
       if (payload.sync?.status === "failed") {
-        showMessage(`Online store saved locally, but cloud sync failed: ${payload.sync.error || "Network error"}`);
+        showMessage(`Catalog saved locally, but cloud sync failed: ${payload.sync.error || "Network error"}`);
       } else {
-        showMessage(`Online store published with ${payload.published_count || selectedSellOnlineProducts.length} products.`);
+        showMessage(`Online store published successfully with ${payload.published_count || selectedSellOnlineProducts.length} products!`);
       }
     } catch (error) {
       showMessage(error instanceof Error ? error.message : "Could not publish online store.");
@@ -7659,11 +7706,16 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   function SellOnlineView({ active }) {
     const visibleProducts = sellOnlineProducts.slice(0, 80);
     const hiddenCount = Math.max(0, sellOnlineProducts.length - visibleProducts.length);
-    const onlineStoreUrl = onlineStoreProfile?.public_url || "";
+    const onlineStoreUrl = onlineStoreProfile?.public_url || (onlineStoreProfile?.slug ? `https://www.cinchpos.in/store/${onlineStoreProfile.slug}` : "");
     const validStoreUrl = onlineStoreUrl && !/^https?:\/\//i.test(onlineStoreUrl) ? `https://${onlineStoreUrl}` : onlineStoreUrl;
     const selectedOutOfStock = selectedSellOnlineProducts.filter((product) => Number(product.stock || 0) <= 0).length;
     const selectedValue = selectedSellOnlineProducts.reduce((total, product) => total + (Number(product.onlinePrice || 0) * Math.max(0, Number(product.stock || 0))), 0);
-    const publishReady = selectedSellOnlineProducts.length > 0 && !selectedOutOfStock && cleanText(businessName) && (settings.businessPhone || settings.businessEmail);
+
+    useEffect(() => {
+      if (active) {
+        loadOnlineStoreProfile();
+      }
+    }, [active]);
 
     return (
       <section id="sellOnlineView" className={`app-view ${active ? "active" : ""}`} data-title="Sell Online">
@@ -7683,8 +7735,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           <div className="sell-online-command-strip">
             <article>
               <span>Catalog Readiness</span>
-              <strong>{publishReady ? "Ready" : "Needs review"}</strong>
-              <small>{selectedOutOfStock ? `${selectedOutOfStock} selected product(s) are out of stock` : "Only in-stock products should be published."}</small>
+              <strong>{selectedSellOnlineProducts.length > 0 ? (selectedOutOfStock > 0 ? `${selectedOutOfStock} 0-Stock` : "Ready to Publish") : "No Items Selected"}</strong>
+              <small>{selectedOutOfStock > 0 ? `${selectedOutOfStock} product(s) marked 'Out of stock' online.` : (selectedSellOnlineProducts.length > 0 ? "All selected products have stock." : "Select products to sell online.")}</small>
             </article>
             <article>
               <span>Online Stock Value</span>
@@ -7896,32 +7948,129 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
             <aside className="sell-online-summary">
               <h3>Online Catalog</h3>
-              <p className="panel-subtitle">The online store URL uses your shop name and the unique store ID generated by the CinchPOS database.</p>
-              <div className="sell-online-count-card">
-                <span>Ready to sell online</span>
-                <strong>{selectedSellOnlineProducts.length}</strong>
+              <p className="panel-subtitle">Your public storefront where customers browse inventory, add to cart, and checkout via WhatsApp.</p>
+
+              <div className="sell-online-count-card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <span style={{ fontSize: 13, color: "var(--muted)", fontWeight: 700 }}>Ready to sell online</span>
+                    <strong style={{ fontSize: 32, display: "block", color: "var(--foreground)", lineHeight: 1.1 }}>
+                      {selectedSellOnlineProducts.length}
+                    </strong>
+                  </div>
+                  {selectedOutOfStock > 0 ? (
+                    <span style={{ fontSize: 12, fontWeight: 800, color: "#d97706", background: "#fef3c7", padding: "4px 8px", borderRadius: 6 }}>
+                      {selectedOutOfStock} out of stock
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: 12, fontWeight: 800, color: "#059669", background: "#d1fae5", padding: "4px 8px", borderRadius: 6 }}>
+                      ✓ All in stock
+                    </span>
+                  )}
+                </div>
+                {selectedOutOfStock > 0 ? (
+                  <button
+                    type="button"
+                    className="button button-secondary compact"
+                    style={{ fontSize: 12, padding: "5px 10px", width: "fit-content", marginTop: 4 }}
+                    onClick={removeOutOfStockOnlineProducts}
+                  >
+                    ⚡ Auto-remove {selectedOutOfStock} out-of-stock item{selectedOutOfStock === 1 ? "" : "s"}
+                  </button>
+                ) : null}
               </div>
-              <div className="online-store-url-card">
-                <span>Public Store URL</span>
-                <strong>{onlineStoreUrl || "Publish once to generate URL"}</strong>
-                {onlineStoreUrl ? (
-                  <div className="sell-online-url-actions">
-                    <button type="button" className="button button-secondary" onClick={() => navigator.clipboard?.writeText(validStoreUrl).then(() => showMessage("Online store URL copied."))}>Copy URL</button>
-                    <a className="button button-secondary" href={validStoreUrl} target="_blank" rel="noreferrer">Open Store</a>
+
+              <div className="online-store-url-card" style={{ background: "white", padding: 14, borderRadius: 12, border: "1px solid var(--border)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--muted)" }}>Public Store URL</span>
+                  {validStoreUrl ? (
+                    <span style={{ fontSize: 11, fontWeight: 800, color: "#059669", background: "rgba(16, 185, 129, 0.12)", padding: "2px 8px", borderRadius: 12, display: "flex", alignItems: "center", gap: 4 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#059669" }}></span> Live Online
+                    </span>
+                  ) : null}
+                </div>
+                <strong style={{ fontSize: 13, wordBreak: "break-all", display: "block", color: validStoreUrl ? "var(--primary)" : "var(--muted)", fontWeight: 700, lineHeight: 1.4 }}>
+                  {validStoreUrl || "Publish to generate your permanent store URL"}
+                </strong>
+                {validStoreUrl ? (
+                  <div className="sell-online-url-actions" style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="button button-secondary compact"
+                      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+                      onClick={() => navigator.clipboard?.writeText(validStoreUrl).then(() => showMessage("Online store URL copied to clipboard!"))}
+                    >
+                      📋 Copy URL
+                    </button>
+                    <a
+                      className="button button-secondary compact"
+                      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, textDecoration: "none" }}
+                      href={validStoreUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      ↗ Open Store
+                    </a>
                   </div>
                 ) : null}
               </div>
-              {!publishReady ? <p className="sell-online-readiness-note">Add products with stock and keep business phone or email saved before publishing.</p> : null}
-              <button type="button" className="button button-primary" onClick={publishSellOnlineCatalog} disabled={onlineStoreBusy || !publishReady}>
-                {onlineStoreBusy ? "Publishing..." : "Publish Online Store"}
-              </button>
-              <div className="sell-online-selected-list">
-                {selectedSellOnlineProducts.length ? selectedSellOnlineProducts.slice(0, 12).map((product) => (
-                  <article key={product.id}>
-                    <span>{product.name || "Untitled item"}</span>
-                    <small>Online {currency(product.onlinePrice)} | Offline {currency(product.offlinePrice)} | Qty {product.stock}</small>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  style={{ width: "100%", padding: "12px 16px", fontSize: 15, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}
+                  onClick={publishSellOnlineCatalog}
+                  disabled={onlineStoreBusy || selectedSellOnlineProducts.length === 0}
+                >
+                  {onlineStoreBusy ? "⏳ Publishing to live web..." : "🚀 Publish Online Store"}
+                </button>
+                {selectedSellOnlineProducts.length === 0 ? (
+                  <p className="sell-online-readiness-note" style={{ margin: 0, fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
+                    Select at least one product above or toggle 'Visible in Online Store' in Inventory.
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="sell-online-selected-list" style={{ marginTop: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: "var(--muted)", textTransform: "uppercase" }}>Selected Products ({selectedSellOnlineProducts.length})</span>
+                  {selectedSellOnlineProducts.length > 0 ? (
+                    <button
+                      type="button"
+                      style={{ background: "none", border: "none", color: "var(--danger)", fontSize: 12, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                      onClick={clearSellOnlineProducts}
+                    >
+                      Clear All
+                    </button>
+                  ) : null}
+                </div>
+                {selectedSellOnlineProducts.length ? selectedSellOnlineProducts.slice(0, 15).map((product) => (
+                  <article key={product.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "8px 10px", borderRadius: 8, background: "var(--soft)", marginBottom: 4 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {product.name || "Untitled item"}
+                      </span>
+                      <small style={{ color: "var(--muted)", fontSize: 11 }}>
+                        Online {currency(product.onlinePrice)} | Qty {product.stock}
+                        {Number(product.stock || 0) <= 0 ? <span style={{ color: "#d97706", fontWeight: 700, marginLeft: 4 }}> (0 Stock)</span> : null}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 14, cursor: "pointer", padding: "2px 6px", borderRadius: 4 }}
+                      title="Remove from online store"
+                      onClick={() => toggleSellOnlineProduct(product.id)}
+                    >
+                      ✕
+                    </button>
                   </article>
                 )) : <Empty>No products selected yet.</Empty>}
+                {selectedSellOnlineProducts.length > 15 ? (
+                  <p style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", margin: "6px 0 0" }}>
+                    + {selectedSellOnlineProducts.length - 15} more products selected
+                  </p>
+                ) : null}
               </div>
             </aside>
           </div>
