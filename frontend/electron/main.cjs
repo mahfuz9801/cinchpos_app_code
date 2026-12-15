@@ -398,6 +398,8 @@ function requestUrl(url, redirectCount = 0) {
         "User-Agent": `${APP_NAME}/${APP_VERSION}`
       }
     }, (response) => {
+      // Clear connection timeout as soon as headers are received
+      request.setTimeout(0);
       const statusCode = response.statusCode || 0;
       const location = response.headers.location;
       if (statusCode >= 300 && statusCode < 400 && location && redirectCount < 5) {
@@ -413,8 +415,8 @@ function requestUrl(url, redirectCount = 0) {
       }
       resolve(response);
     });
-    request.setTimeout(15000, () => {
-      request.destroy(new Error("Update server timed out."));
+    request.setTimeout(25000, () => {
+      request.destroy(new Error("Update server connection timed out."));
     });
     request.once("error", reject);
   });
@@ -589,16 +591,29 @@ async function checkFallbackRelease() {
 
 async function downloadFallbackInstaller() {
   const info = updateState.updateInfo || {};
-  const download = info.download;
+  let download = info.download;
+
+  if (!download || !download.url) {
+    const manifestState = await checkFallbackRelease();
+    download = manifestState.updateInfo?.download;
+  }
+
   if (!download || !download.url) {
     throw new Error("No installer URL is available for this update.");
   }
 
   const downloadsDir = ensureDirectorySync(path.join(getAppDataDir(), "updates"));
-  const filePath = path.join(downloadsDir, makeSafePrintFileName(download.fileName));
+  const safeFileName = makeSafePrintFileName(download.fileName || "CinchPOS-Update.dmg");
+  const filePath = path.join(downloadsDir, safeFileName);
+  const partPath = `${filePath}.part`;
+
+  if (fs.existsSync(partPath)) {
+    try { fs.unlinkSync(partPath); } catch {}
+  }
+
   setUpdateState({
     status: "downloading",
-    message: `Downloading CinchPOS ${info.version || "update"}...`,
+    message: `Connecting to download CinchPOS ${info.version || "update"}...`,
     progress: { percent: 0, transferred: 0, total: download.size || 0 },
     downloadPath: "",
     canInstall: false,
@@ -608,32 +623,80 @@ async function downloadFallbackInstaller() {
   const response = await requestUrl(download.url);
   const total = Number(response.headers["content-length"] || download.size || 0);
   let transferred = 0;
+  let lastEmittedPercent = 0;
+  let lastEmittedTime = 0;
+
+  let inactivityTimer = null;
+  function pokeInactivity() {
+    if (inactivityTimer) clearTimeout(inactivityTimer);
+    inactivityTimer = setTimeout(() => {
+      response.destroy(new Error("Download stalled: no data received from server for 45 seconds."));
+    }, 45000);
+  }
+  pokeInactivity();
 
   await new Promise((resolve, reject) => {
-    const fileStream = fs.createWriteStream(filePath);
+    const fileStream = fs.createWriteStream(partPath);
     fallbackDownloadRequest = response;
+
     response.on("data", (chunk) => {
+      pokeInactivity();
       transferred += chunk.length;
-      const percent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
-      setUpdateState({
-        status: "downloading",
-        message: `Downloading CinchPOS ${info.version || "update"}... ${percent || ""}%`.trim(),
-        progress: { percent, transferred, total },
-        source: "manifest"
-      });
+
+      const rawPercent = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+      const percent = Math.max(lastEmittedPercent, rawPercent);
+
+      const now = Date.now();
+      if (percent > lastEmittedPercent || now - lastEmittedTime > 250 || percent === 100) {
+        lastEmittedPercent = percent;
+        lastEmittedTime = now;
+        const transferredMb = (transferred / (1024 * 1024)).toFixed(1);
+        const totalMb = total > 0 ? ` / ${(total / (1024 * 1024)).toFixed(1)} MB` : "";
+        setUpdateState({
+          status: "downloading",
+          message: `Downloading CinchPOS ${info.version || "update"}... ${percent}% (${transferredMb}${totalMb})`,
+          progress: { percent, transferred, total },
+          source: "manifest"
+        });
+      }
     });
-    response.once("error", reject);
-    fileStream.once("error", reject);
-    fileStream.once("finish", resolve);
+
+    response.once("error", (err) => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      fileStream.close();
+      try { fs.unlinkSync(partPath); } catch {}
+      reject(err);
+    });
+
+    fileStream.once("error", (err) => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      try { fs.unlinkSync(partPath); } catch {}
+      reject(err);
+    });
+
+    fileStream.once("finish", () => {
+      if (inactivityTimer) clearTimeout(inactivityTimer);
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+        fs.renameSync(partPath, filePath);
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    });
+
     response.pipe(fileStream);
   }).finally(() => {
+    if (inactivityTimer) clearTimeout(inactivityTimer);
     fallbackDownloadRequest = null;
   });
 
   return setUpdateState({
     status: "downloaded",
-    message: "Update downloaded. Click 'Restart & Update' to apply it automatically.",
-    progress: { percent: 100, transferred, total },
+    message: "Update downloaded successfully. Click 'Restart & Update' to apply it.",
+    progress: { percent: 100, transferred: total, total },
     downloadPath: filePath,
     canInstall: true,
     source: "manifest"
@@ -780,7 +843,6 @@ async function checkForUpdates({ manual = false } = {}) {
 }
 
 async function downloadUpdate() {
-  configureAutoUpdater();
   if (!app.isPackaged) {
     return setUpdateState({
       status: "idle",
@@ -788,17 +850,6 @@ async function downloadUpdate() {
       progress: null,
       canInstall: false
     });
-  }
-
-  if (updateState.source === "native" && autoUpdater) {
-    try {
-      await autoUpdater.downloadUpdate();
-      return cloneUpdateState();
-    } catch (error) {
-      console.warn(`CinchPOS native update download failed, trying installer fallback: ${error.message || error}`);
-      await checkFallbackRelease();
-      return downloadFallbackInstaller();
-    }
   }
 
   return downloadFallbackInstaller();
