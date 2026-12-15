@@ -7783,43 +7783,15 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     </div>
                   </div>
                   {product.selected ? (
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
-                      <label className="sell-online-price-field" style={{ margin: 0 }}>Online Price
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={sellOnlineCatalog[product.id]?.onlinePrice ?? product.price}
-                          onChange={(event) => updateSellOnlinePrice(product.id, event.target.value)}
-                        />
-                      </label>
-                      <label className="button button-secondary compact" style={{ cursor: "pointer", fontSize: 12 }}>
-                        {product.imageUrl ? "Change Image" : "📷 Add Image"}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="settings-hidden-input"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (!file) return;
-                            try {
-                              const resized = await resizeProductImage(file);
-                              setInventoryItems((current) => current.map((inv, idx) => {
-                                const key = getInventoryItemKey(inv, idx);
-                                if (key === product.id || String(inv.id || "") === product.id) {
-                                  return { ...inv, imageUrl: resized, image_url: resized, imageName: file.name, image_name: file.name };
-                                }
-                                return inv;
-                              }));
-                              showMessage(`Image updated for ${product.name}. Click 'Publish Online Store' to update your live site.`);
-                            } catch (err) {
-                              showMessage(err?.message || "Could not read image file.");
-                            }
-                            e.target.value = "";
-                          }}
-                        />
-                      </label>
-                    </div>
+                    <label className="sell-online-price-field" style={{ marginTop: 8 }}>Online Price
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={sellOnlineCatalog[product.id]?.onlinePrice ?? product.price}
+                        onChange={(event) => updateSellOnlinePrice(product.id, event.target.value)}
+                      />
+                    </label>
                   ) : null}
                   <button
                     type="button"
