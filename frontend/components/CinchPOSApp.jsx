@@ -7636,7 +7636,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                           <p className="inventory-compact-meta">
                             Barcode {barcode}{warehouseName ? ` | ${warehouseName}` : ""}
                             {Boolean(item.sellOnline || item.sell_online || sellOnlineCatalog?.[itemKey] || sellOnlineCatalog?.[String(item.id || "")]) ? (
-                              <span style={{ fontSize: 11, fontWeight: 800, color: "#059669", background: "rgba(16, 185, 129, 0.12)", padding: "2px 6px", borderRadius: 4, marginLeft: 6 }}>🌐 Online</span>
+                              <span style={{ fontSize: 11, fontWeight: 800, color: "#059669", background: "rgba(16, 185, 129, 0.12)", padding: "2px 6px", borderRadius: 4, marginLeft: 6 }}>Online</span>
                             ) : null}
                           </p>
                         </div>
@@ -7706,7 +7706,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   function SellOnlineView({ active }) {
     const visibleProducts = sellOnlineProducts.slice(0, 80);
     const hiddenCount = Math.max(0, sellOnlineProducts.length - visibleProducts.length);
-    const onlineStoreUrl = onlineStoreProfile?.public_url || (onlineStoreProfile?.slug ? `https://www.cinchpos.in/store/${onlineStoreProfile.slug}` : "");
+    const baseSlug = (businessName ? businessName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "store") + "-cp000001";
+    const currentSlug = onlineStoreProfile?.slug || baseSlug;
+    const onlineStoreUrl = onlineStoreProfile?.public_url || `https://www.cinchpos.in/store/${currentSlug}`;
     const validStoreUrl = onlineStoreUrl && !/^https?:\/\//i.test(onlineStoreUrl) ? `https://${onlineStoreUrl}` : onlineStoreUrl;
     const selectedOutOfStock = selectedSellOnlineProducts.filter((product) => Number(product.stock || 0) <= 0).length;
     const selectedValue = selectedSellOnlineProducts.reduce((total, product) => total + (Number(product.onlinePrice || 0) * Math.max(0, Number(product.stock || 0))), 0);
@@ -7789,7 +7791,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                   onClick={() => loadOnlineOrders(onlineOrderStatusFilter)}
                   disabled={onlineOrdersLoading}
                 >
-                  {onlineOrdersLoading ? "Loading..." : "🔄 Refresh Orders"}
+                  {onlineOrdersLoading ? "Loading..." : "Refresh Orders"}
                 </button>
               </div>
 
@@ -7816,9 +7818,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                       <div className="online-order-body">
                         <div className="online-order-customer">
                           <strong>{order.customer_name}</strong>
-                          <p>📞 {order.customer_phone}</p>
-                          {order.customer_email ? <p>✉️ {order.customer_email}</p> : null}
-                          {order.customer_address ? <p>📍 {order.customer_address}</p> : null}
+                          <p>Phone: {order.customer_phone}</p>
+                          {order.customer_email ? <p>Email: {order.customer_email}</p> : null}
+                          {order.customer_address ? <p>Address: {order.customer_address}</p> : null}
                           <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
                             <a
                               className="button button-secondary compact"
@@ -7827,14 +7829,14 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                               rel="noreferrer"
                               style={{ textDecoration: "none", fontSize: 12, padding: "4px 10px" }}
                             >
-                              💬 WhatsApp Customer
+                              WhatsApp Customer
                             </a>
                             <a
                               className="button button-secondary compact"
                               href={`tel:${order.customer_phone}`}
                               style={{ textDecoration: "none", fontSize: 12, padding: "4px 10px" }}
                             >
-                              📞 Call
+                              Call
                             </a>
                           </div>
                         </div>
@@ -7906,7 +7908,11 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                       {product.imageUrl ? (
                         <img src={product.imageUrl} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                       ) : (
-                        <span style={{ fontSize: 22 }}>📦</span>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--muted)", opacity: 0.6 }}>
+                          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                          <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                          <line x1="12" y1="22.08" x2="12" y2="12" />
+                        </svg>
                       )}
                     </div>
                     <div className="sell-online-card-copy" style={{ flex: 1, minWidth: 0 }}>
@@ -7958,7 +7964,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     </span>
                   ) : (
                     <span style={{ fontSize: 12, fontWeight: 800, color: "#059669", background: "#d1fae5", padding: "4px 8px", borderRadius: 6 }}>
-                      ✓ All in stock
+                      All in stock
                     </span>
                   )}
                 </div>
@@ -7969,55 +7975,62 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     style={{ fontSize: 12, padding: "5px 10px", width: "fit-content", marginTop: 4 }}
                     onClick={removeOutOfStockOnlineProducts}
                   >
-                    ⚡ Auto-remove {selectedOutOfStock} out-of-stock item{selectedOutOfStock === 1 ? "" : "s"}
+                    Auto-remove {selectedOutOfStock} out-of-stock item{selectedOutOfStock === 1 ? "" : "s"}
                   </button>
                 ) : null}
               </div>
 
               <div className="online-store-url-card" style={{ background: "white", padding: 14, borderRadius: 12, border: "1px solid var(--border)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <span style={{ fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.5, color: "var(--muted)" }}>Public Store URL</span>
-                  {validStoreUrl ? (
-                    <span style={{ fontSize: 11, fontWeight: 800, color: "#059669", background: "rgba(16, 185, 129, 0.12)", padding: "2px 8px", borderRadius: 12, display: "flex", alignItems: "center", gap: 4 }}>
-                      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#059669" }}></span> Live Online
-                    </span>
-                  ) : null}
+                  <span style={{ fontSize: 11, fontWeight: 800, color: onlineStoreProfile?.status === "Active" ? "#059669" : "#64748b", background: onlineStoreProfile?.status === "Active" ? "rgba(16, 185, 129, 0.12)" : "rgba(100, 116, 139, 0.12)", padding: "2px 8px", borderRadius: 12 }}>
+                    {onlineStoreProfile?.status === "Active" ? "Live Online" : "Draft"}
+                  </span>
                 </div>
-                <strong style={{ fontSize: 13, wordBreak: "break-all", display: "block", color: validStoreUrl ? "var(--primary)" : "var(--muted)", fontWeight: 700, lineHeight: 1.4 }}>
-                  {validStoreUrl || "Publish to generate your permanent store URL"}
-                </strong>
-                {validStoreUrl ? (
-                  <div className="sell-online-url-actions" style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                    <button
-                      type="button"
-                      className="button button-secondary compact"
-                      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
-                      onClick={() => navigator.clipboard?.writeText(validStoreUrl).then(() => showMessage("Online store URL copied to clipboard!"))}
-                    >
-                      📋 Copy URL
-                    </button>
-                    <a
-                      className="button button-secondary compact"
-                      style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, textDecoration: "none" }}
-                      href={validStoreUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      ↗ Open Store
-                    </a>
-                  </div>
-                ) : null}
+
+                <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 10 }}>
+                  <input
+                    type="text"
+                    readOnly
+                    value={validStoreUrl}
+                    style={{ flex: 1, padding: "8px 10px", fontSize: 12, fontWeight: 700, color: "var(--foreground)", background: "var(--soft)", border: "1px solid var(--border)", borderRadius: 8, outline: "none", cursor: "text" }}
+                    onClick={(e) => e.target.select()}
+                    title="Click to select store URL"
+                  />
+                </div>
+
+                <div className="sell-online-url-actions" style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="button button-secondary compact"
+                    style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(validStoreUrl).then(() => showMessage(`Store URL copied: ${validStoreUrl}`));
+                    }}
+                  >
+                    Get Store URL
+                  </button>
+                  <a
+                    className="button button-secondary compact"
+                    style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", fontWeight: 700 }}
+                    href={validStoreUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open Store
+                  </a>
+                </div>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <button
                   type="button"
                   className="button button-primary"
-                  style={{ width: "100%", padding: "12px 16px", fontSize: 15, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}
+                  style={{ width: "100%", padding: "12px 16px", fontSize: 15, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center" }}
                   onClick={publishSellOnlineCatalog}
                   disabled={onlineStoreBusy || selectedSellOnlineProducts.length === 0}
                 >
-                  {onlineStoreBusy ? "⏳ Publishing to live web..." : "🚀 Publish Online Store"}
+                  {onlineStoreBusy ? "Publishing Online Store..." : "Publish Online Store"}
                 </button>
                 {selectedSellOnlineProducts.length === 0 ? (
                   <p className="sell-online-readiness-note" style={{ margin: 0, fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
@@ -8052,11 +8065,12 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     </div>
                     <button
                       type="button"
-                      style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 14, cursor: "pointer", padding: "2px 6px", borderRadius: 4 }}
+                      className="button button-secondary compact"
+                      style={{ fontSize: 11, padding: "2px 8px" }}
                       title="Remove from online store"
                       onClick={() => toggleSellOnlineProduct(product.id)}
                     >
-                      ✕
+                      Remove
                     </button>
                   </article>
                 )) : <Empty>No products selected yet.</Empty>}

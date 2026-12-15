@@ -3516,6 +3516,35 @@ def get_online_store_profile():
     with closing(get_connection()) as conn:
         ensure_auth_schema(conn)
         store_row = get_online_store_by_business(conn, business_id)
+        if not store_row:
+            store_id = f"store_{secrets.token_hex(12)}"
+            public_code = generate_online_public_code(conn)
+            biz_row = conn.execute("SELECT name, phone, email, address FROM businesses WHERE id = ?", (business_id,)).fetchone()
+            store_name = (biz_row["name"] if biz_row and biz_row["name"] else "Store").strip() or "Store"
+            slug = build_online_store_slug(store_name, public_code)
+            sync_token = secrets.token_urlsafe(32)
+            conn.execute(
+                """
+                INSERT INTO online_stores (
+                    id, business_id, public_code, slug, store_name,
+                    contact_phone, contact_email, address, sync_token, status
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft')
+                """,
+                (
+                    store_id,
+                    business_id,
+                    public_code,
+                    slug,
+                    store_name,
+                    biz_row["phone"] if biz_row and biz_row["phone"] else "",
+                    biz_row["email"] if biz_row and biz_row["email"] else "",
+                    biz_row["address"] if biz_row and biz_row["address"] else "",
+                    sync_token,
+                ),
+            )
+            conn.commit()
+            store_row = get_online_store_by_business(conn, business_id)
         products = get_online_store_products(conn, store_row["id"]) if store_row else []
     return jsonify({"store": serialize_online_store(store_row), "products": products})
 
