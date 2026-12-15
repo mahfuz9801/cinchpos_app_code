@@ -19,6 +19,7 @@
     "test": "npm run test:frontend && npm run test:backend",
     "desktop": "npm run build && electron electron/main.cjs",
     "desktop:open": "electron electron/main.cjs",
+    "desktop:delta": "node scripts/build-delta-package.mjs",
     "desktop:dist": "npm run desktop:prepare && npm run backend:bundle && npm run build && electron-builder",
     "desktop:dist:mac": "npm run desktop:prepare && npm run backend:bundle && npm run build && electron-builder --mac dmg pkg zip dir",
     "desktop:dist:win": "npm run desktop:prepare && npm run backend:prepare:win-runtime && npm run build && electron-builder --win nsis portable zip --x64",

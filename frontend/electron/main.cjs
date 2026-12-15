@@ -452,6 +452,72 @@ function findMacApplication(rootDir) {
   return "";
 }
 
+function scheduleDeltaInstall(packagePath) {
+  const resourcesDir = process.resourcesPath;
+  const runningApp = process.platform === "darwin"
+    ? path.resolve(app.getPath("exe"), "..", "..", "..")
+    : app.getPath("exe");
+  const installRoot = fs.mkdtempSync(path.join(getAppDataDir(), "pending-delta-update-"));
+  const scriptPath = path.join(installRoot, process.platform === "darwin" ? "apply-delta.sh" : "apply-delta.bat");
+
+  if (/\.asar$/i.test(packagePath)) {
+    if (process.platform === "darwin") {
+      const script = [
+        "#!/bin/zsh",
+        "sleep 1",
+        `/bin/cp -f ${JSON.stringify(packagePath)} ${JSON.stringify(path.join(resourcesDir, "app.asar"))}`,
+        `/usr/bin/open ${JSON.stringify(runningApp)}`,
+        `/bin/rm -rf ${JSON.stringify(installRoot)}`
+      ].join("\n");
+      fs.writeFileSync(scriptPath, script, { mode: 0o700 });
+      runDetached("/bin/zsh", [scriptPath]);
+    } else {
+      const script = [
+        "@echo off",
+        "timeout /t 1 /nobreak >nul",
+        `copy /y "${packagePath}" "${path.join(resourcesDir, "app.asar")}"`,
+        `start "" "${runningApp}"`,
+        `rmdir /s /q "${installRoot}"`
+      ].join("\r\n");
+      fs.writeFileSync(scriptPath, script);
+      runDetached("cmd.exe", ["/c", scriptPath]);
+    }
+  } else {
+    const extractionRoot = path.join(installRoot, "extracted");
+    fs.mkdirSync(extractionRoot, { recursive: true });
+
+    if (process.platform === "darwin") {
+      const script = [
+        "#!/bin/zsh",
+        "sleep 1",
+        `/usr/bin/ditto -x -k ${JSON.stringify(packagePath)} ${JSON.stringify(extractionRoot)}`,
+        `if [ -f ${JSON.stringify(path.join(extractionRoot, "app.asar"))} ]; then`,
+        `  /bin/cp -f ${JSON.stringify(path.join(extractionRoot, "app.asar"))} ${JSON.stringify(path.join(resourcesDir, "app.asar"))}`,
+        `fi`,
+        `if [ -f ${JSON.stringify(path.join(extractionRoot, "backend", "app.py"))} ]; then`,
+        `  /bin/cp -f ${JSON.stringify(path.join(extractionRoot, "backend", "app.py"))} ${JSON.stringify(path.join(resourcesDir, "backend", "app.py"))}`,
+        `fi`,
+        `/usr/bin/open ${JSON.stringify(runningApp)}`,
+        `/bin/rm -rf ${JSON.stringify(installRoot)}`
+      ].join("\n");
+      fs.writeFileSync(scriptPath, script, { mode: 0o700 });
+      runDetached("/bin/zsh", [scriptPath]);
+    } else {
+      const script = [
+        "@echo off",
+        "timeout /t 1 /nobreak >nul",
+        `tar -xf "${packagePath}" -C "${extractionRoot}"`,
+        `if exist "${path.join(extractionRoot, "app.asar")}" copy /y "${path.join(extractionRoot, "app.asar")}" "${path.join(resourcesDir, "app.asar")}"`,
+        `if exist "${path.join(extractionRoot, "backend", "app.py")}" copy /y "${path.join(extractionRoot, "backend", "app.py")}" "${path.join(resourcesDir, "backend", "app.py")}"`,
+        `start "" "${runningApp}"`,
+        `rmdir /s /q "${installRoot}"`
+      ].join("\r\n");
+      fs.writeFileSync(scriptPath, script);
+      runDetached("cmd.exe", ["/c", scriptPath]);
+    }
+  }
+}
+
 function scheduleMacPackageInstall(packagePath) {
   const installRoot = fs.mkdtempSync(path.join(getAppDataDir(), "pending-mac-update-"));
   const runningApp = path.resolve(app.getPath("exe"), "..", "..", "..");
@@ -521,6 +587,19 @@ async function fetchJSON(url) {
 }
 
 function getFallbackDownload(manifest = {}) {
+  // 1. Prefer lightweight Delta / ASAR package (~4 MB) for existing packaged apps
+  if (manifest.delta && manifest.delta.url && app.isPackaged) {
+    return {
+      platform: "delta",
+      url: manifest.delta.url,
+      fileName: manifest.delta.fileName || `CinchPOS-delta-${manifest.version || "update"}.zip`,
+      size: Number(manifest.delta.size || 0),
+      sha512: manifest.delta.sha512 || "",
+      isDelta: true
+    };
+  }
+
+  // 2. Full installer fallback (~160 MB)
   const key = process.platform === "darwin" ? "mac" : "windows";
   const download = manifest.downloads && manifest.downloads[key];
   if (!download || !download.url) {
@@ -531,7 +610,8 @@ function getFallbackDownload(manifest = {}) {
     url: download.url,
     fileName: download.fileName || path.basename(new URL(download.url).pathname) || (key === "mac" ? "CinchPOS.dmg" : "CinchPOS-Setup.exe"),
     size: Number(download.size || 0),
-    sha512: download.sha512 || ""
+    sha512: download.sha512 || "",
+    isDelta: false
   };
 }
 
@@ -863,6 +943,18 @@ async function installUpdate() {
   }
 
   if (updateState.downloadPath && fs.existsSync(updateState.downloadPath)) {
+    if (/delta|\.asar$/i.test(updateState.downloadPath)) {
+      scheduleDeltaInstall(updateState.downloadPath);
+      setUpdateState({
+        status: "installing",
+        message: "Applying lightweight update and restarting CinchPOS...",
+        canInstall: false,
+        source: "manifest"
+      });
+      setTimeout(() => app.quit(), 300);
+      return { ok: true, mode: "delta-replace" };
+    }
+
     if (process.platform === "darwin" && (/\.zip$/i.test(updateState.downloadPath) || /\.dmg$/i.test(updateState.downloadPath))) {
       scheduleMacPackageInstall(updateState.downloadPath);
       setUpdateState({
