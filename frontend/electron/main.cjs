@@ -534,7 +534,31 @@ function getFallbackDownload(manifest = {}) {
 }
 
 async function checkFallbackRelease() {
-  const manifest = await fetchJSON(RELEASE_MANIFEST_URL);
+  const candidateUrls = [
+    RELEASE_MANIFEST_URL,
+    "https://cinchpos-web.web.app/updates/release.json",
+    "https://www.cinchpos.in/updates/release.json"
+  ];
+
+  let manifest = null;
+  let lastError = null;
+
+  for (const url of candidateUrls) {
+    if (!url) continue;
+    try {
+      manifest = await fetchJSON(url);
+      if (manifest && manifest.version) {
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!manifest) {
+    throw lastError || new Error("Update server could not be reached.");
+  }
+
   const download = getFallbackDownload(manifest);
   if (!download) {
     throw new Error("No update download is configured for this operating system.");
@@ -543,21 +567,13 @@ async function checkFallbackRelease() {
   if (!remoteVersion) {
     throw new Error("Update manifest is missing a version.");
   }
-  if (compareVersions(remoteVersion, APP_VERSION) <= 0) {
-    return setUpdateState({
-      status: "no-update",
-      message: `CinchPOS is up to date. Current version ${APP_VERSION}.`,
-      updateInfo: { version: remoteVersion, releaseDate: manifest.releaseDate || "", notes: manifest.notes || [] },
-      progress: null,
-      downloadPath: "",
-      canInstall: false,
-      source: "manifest"
-    });
-  }
 
+  const isNewer = compareVersions(remoteVersion, APP_VERSION) > 0;
   return setUpdateState({
-    status: "available",
-    message: `CinchPOS ${remoteVersion} is available.`,
+    status: isNewer ? "available" : "no-update",
+    message: isNewer
+      ? `CinchPOS ${remoteVersion} is available.`
+      : `CinchPOS is up to date. Current version ${APP_VERSION}.`,
     updateInfo: {
       version: remoteVersion,
       releaseDate: manifest.releaseDate || "",

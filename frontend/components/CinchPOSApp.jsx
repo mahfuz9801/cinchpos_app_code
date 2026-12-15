@@ -9731,7 +9731,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         const latestVersion = desktopUpdateState.updateInfo?.version || "";
         const updateProgress = Math.round(Number(desktopUpdateState.progress?.percent || 0));
         const updateBusy = updateStatus === "checking" || updateStatus === "downloading";
-        const canDownloadUpdate = updateStatus === "available";
+        const canDownloadUpdate = updateStatus === "available" || Boolean(desktopUpdateState.updateInfo?.download?.url);
         const canInstallUpdate = Boolean(desktopUpdateState.canInstall || updateStatus === "downloaded");
         const updateApplyLabel = "Restart & Update";
         return (
@@ -9783,9 +9783,21 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 ) : null}
                 <div className="settings-action-row">
                   <button type="button" className="button button-secondary" disabled={updateBusy} onClick={() => runDesktopUpdateAction("check")}>Check for Updates</button>
-                  {canDownloadUpdate ? <button type="button" className="button button-primary" onClick={() => runDesktopUpdateAction("download")}>Download Update</button> : null}
-                  {canInstallUpdate ? <button type="button" className="button button-primary" onClick={() => runDesktopUpdateAction("install")}>{updateApplyLabel}</button> : null}
-                  {updateStatus === "downloading" ? <button type="button" className="button button-secondary" onClick={() => runDesktopUpdateAction("cancelDownload")}>Cancel</button> : null}
+                  {canDownloadUpdate ? (
+                    <button type="button" className="button button-primary" disabled={updateBusy} onClick={() => runDesktopUpdateAction("download")}>
+                      Download Update
+                    </button>
+                  ) : null}
+                  {canInstallUpdate ? (
+                    <button type="button" className="button button-primary" onClick={() => runDesktopUpdateAction("install")}>
+                      {updateApplyLabel}
+                    </button>
+                  ) : null}
+                  {updateStatus === "downloading" ? (
+                    <button type="button" className="button button-secondary" onClick={() => runDesktopUpdateAction("cancelDownload")}>
+                      Cancel
+                    </button>
+                  ) : null}
                   <a
                     href={appPlatform === "Windows"
                       ? "https://firebasestorage.googleapis.com/v0/b/cinchpos-web.firebasestorage.app/o/downloads%2FCinchPOS%20Setup%201.0.18.exe?alt=media&token=2ff13db9-f8af-4667-a2dd-3fd6c00e1904"
@@ -9793,10 +9805,10 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                     }
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="button button-secondary"
-                    style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+                    className="button button-primary"
+                    style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
                   >
-                    Download {appPlatform === "Windows" ? "Windows (.exe)" : "macOS (.dmg)"}
+                    <span>⬇️</span> Download {appPlatform === "Windows" ? "Windows Setup (.exe)" : "macOS Installer (.dmg)"}
                   </a>
                 </div>
               </article>
