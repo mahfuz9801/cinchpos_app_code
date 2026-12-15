@@ -1048,6 +1048,9 @@ function getBackendExecutable() {
   }
 
   if (process.platform === "darwin") {
+    if (process.arch !== "arm64") {
+      return null;
+    }
     const executablePath = path.join(getBackendDir(), "dist", "cinchpos-backend");
     return fs.existsSync(executablePath) ? executablePath : null;
   }
@@ -1468,40 +1471,53 @@ async function ensureBackend() {
     const liveDatabasePath = ensureWritableBackendData();
     const bundledWindowsPython = getWindowsBundledPython();
     const backendExecutable = getBackendExecutable();
-    const command = bundledWindowsPython || backendExecutable || process.env.PYTHON || "python3";
-    const args = backendExecutable ? [] : ["app.py"];
-
+    const primaryCommand = bundledWindowsPython || backendExecutable || process.env.PYTHON || "python3";
+    const primaryArgs = backendExecutable ? [] : ["app.py"];
     const userEnvPath = path.join(path.dirname(liveDatabasePath), ".env");
-    const backendProcess = spawnManaged(command, args, {
-      cwd: backendDir,
-      env: {
-        ...process.env,
-        DATABASE_PATH: liveDatabasePath,
-        CINCHPOS_ENV_FILE: userEnvPath,
-        HOST: FRONTEND_HOST,
-        PORT: String(runtimeConfig.backendPort),
-        FLASK_DEBUG: "0"
-      }
-    }, "flask");
 
-    const backendErrors = [];
-    backendProcess.stderr.on("data", (data) => {
-      const lines = String(data || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      backendErrors.push(...lines);
-      if (backendErrors.length > 12) {
-        backendErrors.splice(0, backendErrors.length - 12);
-      }
-    });
+    async function tryStartBackend(cmd, cmdArgs) {
+      const backendProcess = spawnManaged(cmd, cmdArgs, {
+        cwd: backendDir,
+        env: {
+          ...process.env,
+          DATABASE_PATH: liveDatabasePath,
+          CINCHPOS_ENV_FILE: userEnvPath,
+          HOST: FRONTEND_HOST,
+          PORT: String(runtimeConfig.backendPort),
+          FLASK_DEBUG: "0"
+        }
+      }, "flask");
 
-    await Promise.race([
-      waitForUrl(getApiHealthUrl(), 30000, (statusCode) => statusCode >= 200 && statusCode < 400),
-      new Promise((_, reject) => {
-        backendProcess.once("exit", (code, signal) => {
-          const detail = backendErrors.length ? ` ${backendErrors[backendErrors.length - 1]}` : "";
-          reject(new Error(`The backend exited before becoming ready (code: ${code ?? "null"}, signal: ${signal ?? "none"}).${detail}`));
-        });
-      })
-    ]);
+      const backendErrors = [];
+      backendProcess.stderr.on("data", (data) => {
+        const lines = String(data || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        backendErrors.push(...lines);
+        if (backendErrors.length > 12) {
+          backendErrors.splice(0, backendErrors.length - 12);
+        }
+      });
+
+      await Promise.race([
+        waitForUrl(getApiHealthUrl(), 30000, (statusCode) => statusCode >= 200 && statusCode < 400),
+        new Promise((_, reject) => {
+          backendProcess.once("exit", (code, signal) => {
+            const detail = backendErrors.length ? ` ${backendErrors[backendErrors.length - 1]}` : "";
+            reject(new Error(`The backend exited before becoming ready (code: ${code ?? "null"}, signal: ${signal ?? "none"}).${detail}`));
+          });
+        })
+      ]);
+    }
+
+    try {
+      await tryStartBackend(primaryCommand, primaryArgs);
+    } catch (primaryError) {
+      if (backendExecutable) {
+        console.warn(`Primary backend binary failed (${primaryError.message || primaryError}), retrying with system python3...`);
+        await tryStartBackend("python3", ["app.py"]);
+      } else {
+        throw primaryError;
+      }
+    }
   })();
 
   try {
