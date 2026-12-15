@@ -4048,6 +4048,27 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     showMessage("Visible products added to Sell Online.");
   }
 
+  function selectAllInventorySellOnline() {
+    if (!inventoryItems.length) {
+      showMessage("No inventory items found.");
+      return;
+    }
+    setSellOnlineCatalog((current) => {
+      const next = { ...(current || {}) };
+      inventoryItems.forEach((item, index) => {
+        const id = getInventoryItemKey(item, index);
+        const price = Number(item.inclusivePrice || item.inclusive_price || item.price || 0);
+        next[id] = next[id] || {
+          selectedAt: new Date().toISOString(),
+          onlinePrice: price
+        };
+      });
+      return next;
+    });
+    setInventoryItems((current) => current.map((item) => ({ ...item, sellOnline: true, sell_online: true })));
+    showMessage(`All ${inventoryItems.length} inventory products added to Sell Online.`);
+  }
+
   function clearSellOnlineProducts() {
     setSellOnlineCatalog({});
     setInventoryItems((current) => current.map((item) => ({ ...item, sellOnline: false, sell_online: false })));
@@ -7891,8 +7912,9 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 onChange={(event) => setSellOnlineSearch(event.target.value)}
               />
             </label>
-            <div className="sell-online-actions">
+            <div className="sell-online-actions" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button type="button" className="button button-secondary" onClick={() => selectVisibleSellOnlineProducts(visibleProducts.map((product) => product.id))}>Select Visible</button>
+              <button type="button" className="button button-secondary" onClick={selectAllInventorySellOnline}>Select All Inventory ({inventoryItems.length})</button>
               <button type="button" className="button button-secondary" onClick={clearSellOnlineProducts} disabled={!selectedSellOnlineProducts.length}>Clear Selection</button>
             </div>
           </div>
