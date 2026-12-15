@@ -9798,18 +9798,6 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                       Cancel
                     </button>
                   ) : null}
-                  <a
-                    href={appPlatform === "Windows"
-                      ? "https://firebasestorage.googleapis.com/v0/b/cinchpos-web.firebasestorage.app/o/downloads%2FCinchPOS%20Setup%201.0.18.exe?alt=media&token=2ff13db9-f8af-4667-a2dd-3fd6c00e1904"
-                      : "https://firebasestorage.googleapis.com/v0/b/cinchpos-web.firebasestorage.app/o/downloads%2FCinchPOS-1.0.18-arm64.dmg?alt=media&token=729cf911-bc04-4ce7-a8da-ebf87c0a17e2"
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="button button-primary"
-                    style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
-                  >
-                    <span>⬇️</span> Download {appPlatform === "Windows" ? "Windows Setup (.exe)" : "macOS Installer (.dmg)"}
-                  </a>
                 </div>
               </article>
               <article className="record-card">

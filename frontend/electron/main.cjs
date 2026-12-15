@@ -632,9 +632,7 @@ async function downloadFallbackInstaller() {
 
   return setUpdateState({
     status: "downloaded",
-    message: process.platform === "darwin" && /\.zip$/i.test(filePath)
-      ? "Update downloaded. Restart CinchPOS to apply it."
-      : "Manual update package downloaded. Open it to finish installing.",
+    message: "Update downloaded. Click 'Restart & Update' to apply it automatically.",
     progress: { percent: 100, transferred, total },
     downloadPath: filePath,
     canInstall: true,
