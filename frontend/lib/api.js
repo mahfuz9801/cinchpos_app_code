@@ -202,6 +202,20 @@ export function verifyEmailLegitimacy(email) {
   });
 }
 
+export function requestPasswordResetOtp(payload) {
+  return fetchJSON("/api/auth/password/reset-request", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function confirmPasswordReset(payload) {
+  return fetchJSON("/api/auth/password/reset-confirm", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
 export function logoutCinchAccount() {
   return fetchJSON("/api/auth/logout", {
     method: "POST",

@@ -2830,6 +2830,195 @@ def check_email_legitimacy():
     return jsonify({"ok": True, **result})
 
 
+@app.route("/api/auth/password/reset-request", methods=["POST"])
+def request_password_reset_otp():
+    data = request.get_json() or {}
+    identifier = str(account_identifier_from_payload(data) or "").strip()
+    if not identifier:
+        return jsonify({"error": "Please enter your registered email address."}), 400
+
+    if "@" in identifier:
+        validation = verify_email_legitimacy(identifier)
+        if not validation["valid"]:
+            err = validation.get("error") or "Please enter a valid email address."
+            return jsonify({"error": err, "email_validation": validation}), 400
+
+    with closing(get_connection()) as conn:
+        ensure_auth_schema(conn)
+        account_row = find_account_for_login_identifier(conn, identifier)
+        if not account_row or account_row["status"] != "Active":
+            return jsonify({"error": f"No active account found for '{identifier}'. Please check the email or create an account."}), 404
+
+        channel = "email"
+        destination = normalize_account_email(account_row["email"])
+        if not destination:
+            return jsonify({"error": "No email address is linked to this account for password recovery."}), 400
+
+        challenge, blocked = create_otp_challenge(conn, account_row, channel, destination)
+        if blocked:
+            status = int(blocked.pop("status", 429))
+            return jsonify(blocked), status
+
+        code = challenge["code"]
+        message = EmailMessage()
+        message["Subject"] = f"Your CinchPOS password reset code is {code}"
+        message["From"] = f"CinchPOS Support <{EMAIL_OTP_FROM}>"
+        message["To"] = destination
+        message.set_content(
+            f"Your CinchPOS password reset code is: {code}\n\n"
+            f"This code will expire in {OTP_EXPIRY_MINUTES} minutes.\n"
+            f"If you did not request this password reset, please secure your account immediately.\n\n"
+            f"— CinchPOS Security Team ({EMAIL_OTP_FROM})"
+        )
+        html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; }}
+    .card {{ max-width: 460px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 28px; border: 1px solid #e2e8f0; }}
+    .title {{ font-size: 20px; font-weight: bold; color: #1e293b; text-align: center; margin-bottom: 8px; }}
+    .sub {{ font-size: 14px; color: #64748b; text-align: center; margin-bottom: 24px; }}
+    .code-box {{ background: #eff6ff; border: 2px dashed #60a5fa; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 24px; }}
+    .code {{ font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #1d4ed8; font-family: monospace; }}
+    .expiry {{ font-size: 13px; color: #64748b; text-align: center; line-height: 1.5; }}
+    .footer {{ margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 11px; color: #94a3b8; text-align: center; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="title">CinchPOS Account Recovery</div>
+    <div class="sub">Password Reset Verification Code</div>
+    <div class="code-box">
+      <div class="code">{code}</div>
+    </div>
+    <p class="expiry">Enter this code to set a new password. This code expires in <strong>{OTP_EXPIRY_MINUTES} minutes</strong>.<br>If you did not request a password reset, you can safely ignore this email.</p>
+    <div class="footer">
+      Sent from {EMAIL_OTP_FROM} &bull; CinchPOS Security
+    </div>
+  </div>
+</body>
+</html>"""
+        message.add_alternative(html_body, subtype="html")
+
+        try:
+            if not SMTP_HOST or not SMTP_PASSWORD:
+                delivery = {"sent": False, "reason": f"SMTP password is not set for {EMAIL_OTP_FROM} in backend/.env"}
+            else:
+                if SMTP_SECURITY in {"ssl", "smtps"}:
+                    ctx = ssl.create_default_context()
+                    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=15) as smtp:
+                        smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+                        smtp.send_message(message)
+                else:
+                    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+                        if SMTP_SECURITY in {"starttls", "tls"}:
+                            smtp.starttls(context=ssl.create_default_context())
+                        smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+                        smtp.send_message(message)
+                delivery = {"sent": True, "reason": ""}
+        except Exception as exc:
+            delivery = {"sent": False, "reason": str(exc)}
+
+        if not delivery["sent"] and not EXPOSE_DEV_OTP and AUTH_REQUIRED:
+            conn.rollback()
+            return jsonify({"error": f"Could not send reset email from {EMAIL_OTP_FROM}: {delivery['reason']}"}), 503
+
+        conn.commit()
+
+    resp = {
+        "ok": True,
+        "message": f"Password reset OTP sent to {mask_contact(destination, 'email')}.",
+        "masked_email": mask_contact(destination, "email"),
+        "expires_in_minutes": OTP_EXPIRY_MINUTES,
+    }
+    if EXPOSE_DEV_OTP or not AUTH_REQUIRED:
+        resp["dev_otp"] = challenge["code"]
+    return jsonify(resp)
+
+
+@app.route("/api/auth/password/reset-confirm", methods=["POST"])
+def confirm_password_reset():
+    data = request.get_json() or {}
+    identifier = str(account_identifier_from_payload(data) or "").strip()
+    code = re.sub(r"\D+", "", str(data.get("otp") or data.get("code") or ""))
+    new_password = str(data.get("new_password") or data.get("password") or "")
+    confirm_password = str(data.get("confirm_password") or data.get("confirmPassword") or new_password)
+
+    if not identifier or not code:
+        return jsonify({"error": "Email address and OTP code are required."}), 400
+    if not new_password:
+        return jsonify({"error": "Please enter a new password."}), 400
+    if new_password != confirm_password:
+        return jsonify({"error": "New password and confirmation do not match."}), 400
+
+    errors = password_validation_errors(new_password)
+    if errors:
+        return jsonify({"error": " ".join(errors), "password_errors": errors}), 400
+
+    with closing(get_connection()) as conn:
+        ensure_auth_schema(conn)
+        account_row = find_account_for_login_identifier(conn, identifier)
+        now_iso = datetime.now(UTC).isoformat()
+        if not account_row or account_row["status"] != "Active":
+            return jsonify({"error": "Invalid or expired OTP."}), 401
+
+        otp_row = conn.execute(
+            """
+            SELECT *
+            FROM account_otp_codes
+            WHERE account_id = ? AND consumed_at = '' AND expires_at > ?
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (account_row["id"], now_iso),
+        ).fetchone()
+
+        if not otp_row:
+            return jsonify({"error": "Invalid or expired OTP code."}), 401
+        if int(otp_row["attempts"] or 0) >= OTP_MAX_ATTEMPTS:
+            return jsonify({"error": "Too many failed attempts. Please request a new OTP."}), 429
+        if not verify_password(code, otp_row["code_hash"]):
+            conn.execute(
+                "UPDATE account_otp_codes SET attempts = attempts + 1 WHERE id = ?",
+                (otp_row["id"],),
+            )
+            conn.commit()
+            return jsonify({"error": "Incorrect OTP code. Please check your email."}), 401
+
+        consumed_at = datetime.now(UTC).isoformat()
+        conn.execute(
+            "UPDATE account_otp_codes SET consumed_at = ? WHERE id = ?",
+            (consumed_at, otp_row["id"]),
+        )
+        conn.execute(
+            """
+            UPDATE customer_accounts
+            SET password_hash = ?,
+                failed_login_count = 0,
+                locked_until = '',
+                last_login_at = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (hash_password(new_password), consumed_at, account_row["id"]),
+        )
+        token, session_id, expires_at = create_account_session(conn, account_row)
+        conn.commit()
+
+    context = build_account_auth_context(account_row, session_id)
+    g.auth_context = context
+    log_auth_event("customer_account.password_reset", context, {"identifier": identifier})
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "expires_at": expires_at.isoformat(),
+        "account": serialize_customer_account(account_row),
+        "context": context,
+        "message": "Password reset successfully. You are now logged in."
+    })
+
+
 @app.route("/api/auth/otp/test-smtp", methods=["POST"])
 def test_smtp_configuration():
     data = request.get_json() or {}

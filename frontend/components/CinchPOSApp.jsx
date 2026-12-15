@@ -27,6 +27,8 @@ import {
   recoverLocalBillingData,
   registerCinchAccount,
   requestCinchAccountOtp,
+  requestPasswordResetOtp,
+  confirmPasswordReset,
   saveWorkspaceSnapshot,
   setAuthContextProvider,
   setAuthTokenProvider,
@@ -3089,6 +3091,82 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       await activateCinchAccountSession(payload, { successMessage: "Logged in with OTP." });
     } catch (error) {
       showMessage(error instanceof Error ? error.message : "OTP login failed.");
+    } finally {
+      setAuthBusy(false);
+      setAuthAction("");
+    }
+  }
+
+  async function submitPasswordResetRequest(event) {
+    event?.preventDefault?.();
+    if (authBusy) return;
+    setAuthError("");
+    const identifier = cleanText(authForm.identifier || authForm.email || authForm.contact);
+    if (!identifier) {
+      setAuthError("Enter your registered email address.");
+      return;
+    }
+    setAuthAction("reset_request");
+    setAuthBusy(true);
+    try {
+      const payload = await requestPasswordResetOtp({ identifier });
+      setAuthForm((current) => ({
+        ...current,
+        identifier,
+        otpIdentifier: identifier,
+        otpSent: true,
+        otpCode: payload.dev_otp || "",
+        otpMessage: payload.message || "Password reset code sent. Enter it below."
+      }));
+      showMessage(payload.message || "Reset OTP sent.");
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : "Could not send password reset OTP.";
+      setAuthError(errMsg);
+      showMessage(errMsg);
+    } finally {
+      setAuthBusy(false);
+      setAuthAction("");
+    }
+  }
+
+  async function submitPasswordResetConfirm(event) {
+    event?.preventDefault?.();
+    if (authBusy) return;
+    setAuthError("");
+    const identifier = cleanText(authForm.identifier || authForm.otpIdentifier || authForm.contact);
+    const otp = normalizePhone(authForm.otpCode);
+    const newPassword = String(authForm.password || "");
+    const confirmPassword = String(authForm.confirmPassword || newPassword);
+
+    if (!identifier || !otp) {
+      setAuthError("Enter your email address and verification code.");
+      return;
+    }
+    if (!newPassword) {
+      setAuthError("Enter a new password.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setAuthError("New password and confirmation do not match.");
+      return;
+    }
+
+    setAuthAction("reset_confirm");
+    setAuthBusy(true);
+    try {
+      const payload = await confirmPasswordReset({
+        identifier,
+        otp,
+        new_password: newPassword,
+        confirm_password: confirmPassword
+      });
+      await activateCinchAccountSession(payload, {
+        successMessage: "Password reset successfully. Welcome back!"
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : "Password reset failed.";
+      setAuthError(errMsg);
+      showMessage(errMsg);
     } finally {
       setAuthBusy(false);
       setAuthAction("");
@@ -6662,10 +6740,100 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         <div className="auth-panel">
           <div className="auth-workspace-card">
             <div className="auth-mode-tabs" role="tablist" aria-label="Account action">
-              <button type="button" className={authFormMode === "login" ? "active" : ""} onClick={() => setAuthFormMode("login")}>Login</button>
-              <button type="button" className={authFormMode === "register" ? "active" : ""} onClick={() => setAuthFormMode("register")}>Create Account</button>
+              <button type="button" className={authFormMode === "login" ? "active" : ""} onClick={() => { setAuthFormMode("login"); setAuthError(""); }}>Login</button>
+              <button type="button" className={authFormMode === "register" ? "active" : ""} onClick={() => { setAuthFormMode("register"); setAuthError(""); }}>Create Account</button>
+              {authFormMode === "forgot-password" ? (
+                <button type="button" className="active">Reset Password</button>
+              ) : null}
             </div>
-            {authFormMode === "register" ? (
+            {authFormMode === "forgot-password" ? (
+              <form className="auth-form auth-form-single" onSubmit={authForm.otpSent ? submitPasswordResetConfirm : submitPasswordResetRequest}>
+                <label>Registered Email Address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={authForm.identifier}
+                    onChange={(event) => updateAuthForm("identifier", event.target.value)}
+                    placeholder="Enter registered email (e.g. name@example.com)"
+                    required
+                    disabled={authForm.otpSent}
+                  />
+                </label>
+
+                {!authForm.otpSent ? (
+                  <button type="submit" className="button button-primary" disabled={authBusy}>
+                    {authAction === "reset_request" ? "Sending OTP..." : "Send Password Reset OTP"}
+                  </button>
+                ) : (
+                  <>
+                    <label>6-Digit Verification Code
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={authForm.otpCode}
+                        onChange={(event) => updateAuthForm("otpCode", event.target.value)}
+                        placeholder="Enter 6-digit OTP received in email"
+                        required
+                        autoFocus
+                      />
+                    </label>
+                    <label>New Password
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={authForm.password}
+                        onChange={(event) => updateAuthForm("password", event.target.value)}
+                        placeholder="Enter new secure password"
+                        required
+                      />
+                    </label>
+                    <label>Confirm New Password
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={authForm.confirmPassword}
+                        onChange={(event) => updateAuthForm("confirmPassword", event.target.value)}
+                        placeholder="Re-enter new password"
+                        required
+                      />
+                    </label>
+                    <div className="password-rules">
+                      <span>8+ characters</span>
+                      <span>Upper & lower case</span>
+                      <span>Number</span>
+                      <span>Special character</span>
+                      <span>No spaces</span>
+                    </div>
+                    <button type="submit" className="button button-primary" disabled={authBusy}>
+                      {authAction === "reset_confirm" ? "Updating..." : "Verify OTP & Set New Password"}
+                    </button>
+                  </>
+                )}
+
+                {authError ? (
+                  <div className="auth-error" role="alert" style={{ marginTop: 12, padding: "10px 14px", background: "#fef2f2", border: "1px solid #f87171", borderRadius: 8, color: "#b91c1c", fontSize: 13, fontWeight: 600, lineHeight: 1.5, display: "flex", alignItems: "center", gap: 8 }}>
+                    <span>⚠️</span>
+                    <span style={{ flex: 1 }}>{authError}</span>
+                  </div>
+                ) : null}
+
+                <div style={{ marginTop: 14, textAlign: "center" }}>
+                  <button
+                    type="button"
+                    className="auth-link-button"
+                    style={{ fontSize: 13, color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}
+                    onClick={() => {
+                      setAuthFormMode("login");
+                      setAuthError("");
+                      updateAuthForm("otpSent", false);
+                    }}
+                  >
+                    &larr; Back to Login
+                  </button>
+                </div>
+              </form>
+            ) : authFormMode === "register" ? (
               <form className="auth-form" onSubmit={submitCinchAccountAuth}>
                 <label>Business Name
                   <input type="text" value={authForm.businessName} onChange={(event) => updateAuthForm("businessName", event.target.value)} placeholder="Store or company name" required />
@@ -6714,9 +6882,22 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 <label>Username, Email ID, or Phone Number
                   <input type="text" autoComplete="username email tel" value={authForm.identifier} onChange={(event) => updateAuthForm("identifier", event.target.value)} placeholder="Registered username, email, or phone" required />
                 </label>
-                <label>Password
-                  <input type="password" autoComplete="current-password" value={authForm.password} onChange={(event) => updateAuthForm("password", event.target.value)} placeholder="Enter your password" />
-                </label>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                  <label style={{ flex: 1, margin: 0 }}>Password</label>
+                  <button
+                    type="button"
+                    className="auth-link-button"
+                    style={{ fontSize: 12, color: "#2563eb", background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}
+                    onClick={() => {
+                      setAuthError("");
+                      setAuthFormMode("forgot-password");
+                      updateAuthForm("otpSent", false);
+                    }}
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <input type="password" autoComplete="current-password" value={authForm.password} onChange={(event) => updateAuthForm("password", event.target.value)} placeholder="Enter your password" />
                 <button type="submit" className="button button-primary" disabled={authBusy}>{authAction === "login" ? "Checking..." : "Login"}</button>
                 {authError ? (
                   <div className="auth-error" role="alert" style={{ marginTop: 12, padding: "10px 14px", background: "#fef2f2", border: "1px solid #f87171", borderRadius: 8, color: "#b91c1c", fontSize: 13, fontWeight: 600, lineHeight: 1.5, display: "flex", alignItems: "center", gap: 8 }}>
