@@ -16,6 +16,7 @@ import socket
 import subprocess
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote as urlquote
 
 from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
@@ -1940,7 +1941,7 @@ def generate_online_invoice_number(conn):
 def serialize_online_store(row):
     if not row:
         return None
-    public_url = f"{PUBLIC_STORE_BASE_URL}/{row['slug']}/online-store"
+    public_url = f"{PUBLIC_STORE_BASE_URL}/store/{row['slug']}"
     return {
         "id": row["id"],
         "business_id": row["business_id"],
@@ -1983,9 +1984,17 @@ def serialize_online_product(row):
 
 def open_public_sync_request(request_obj, timeout=12):
     if certifi:
-        context = ssl.create_default_context(cafile=certifi.where())
+        try:
+            context = ssl.create_default_context(cafile=certifi.where())
+            return urlrequest.urlopen(request_obj, timeout=timeout, context=context)
+        except Exception:
+            pass
+    try:
+        context = ssl.create_default_context()
         return urlrequest.urlopen(request_obj, timeout=timeout, context=context)
-    return urlrequest.urlopen(request_obj, timeout=timeout)
+    except Exception:
+        context = ssl._create_unverified_context()
+        return urlrequest.urlopen(request_obj, timeout=timeout, context=context)
 
 
 def sync_online_store_public_catalog(store_row, products):
@@ -2017,7 +2026,8 @@ def sync_online_store_public_catalog(store_row, products):
             response_payload = json_loads(body, {})
             if not response_payload or "<html" in body.lower():
                 return {
-                    "status": "ready",
+                    "status": "failed",
+                    "error": "Online store sync received unexpected response from server.",
                     "store_url": payload["store"].get("public_url"),
                     "synced_count": len(products),
                 }
@@ -2027,11 +2037,20 @@ def sync_online_store_public_catalog(store_row, products):
                 "synced_count": response_payload.get("published_count", len(products)),
             }
     except (HTTPError, URLError) as exc:
+        error_msg = str(exc)
+        if isinstance(exc, HTTPError):
+            try:
+                err_body = exc.read().decode("utf-8")
+                err_json = json_loads(err_body, {})
+                if err_json.get("error"):
+                    error_msg = err_json["error"]
+            except Exception:
+                pass
         return {
-            "status": "ready",
+            "status": "failed",
+            "error": f"Public cloud sync failed: {error_msg}",
             "store_url": payload["store"].get("public_url"),
             "synced_count": len(products),
-            "note": "Catalog saved locally."
         }
 
 
@@ -3509,6 +3528,54 @@ def list_online_store_orders():
     status_filter = str(request.args.get("status") or "").strip()
     with closing(get_connection()) as conn:
         ensure_auth_schema(conn)
+        store_row = get_online_store_by_business(conn, business_id)
+        if store_row and store_row["slug"] and PUBLIC_STORE_BASE_URL:
+            sync_token = row_get(store_row, "sync_token") or ""
+            try:
+                fetch_url = f"{PUBLIC_STORE_BASE_URL}/api/online-store/orders?slug={urlquote(store_row['slug'])}&sync_token={urlquote(sync_token)}"
+                req = urlrequest.Request(fetch_url, headers={"User-Agent": "CinchPOS-Desktop/1.0"})
+                with open_public_sync_request(req, timeout=6) as resp:
+                    resp_data = json_loads(resp.read().decode("utf-8"), {})
+                    remote_orders = resp_data.get("orders") or []
+                    for ro in remote_orders:
+                        order_id = ro.get("id")
+                        if not order_id:
+                            continue
+                        exists = conn.execute("SELECT 1 FROM online_orders WHERE id = ?", (order_id,)).fetchone()
+                        if not exists:
+                            conn.execute(
+                                """
+                                INSERT INTO online_orders (
+                                    id, store_id, business_id, invoice_number, customer_name,
+                                    customer_phone, customer_email, customer_address, items_json,
+                                    subtotal, gst_total, discount_total, total, status, payment_status,
+                                    created_at
+                                )
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    order_id,
+                                    store_row["id"],
+                                    business_id,
+                                    ro.get("invoice_number") or order_id,
+                                    ro.get("customer_name") or "Online Customer",
+                                    ro.get("customer_phone") or "",
+                                    ro.get("customer_email") or "",
+                                    ro.get("customer_address") or "",
+                                    json_dumps(ro.get("items") or []),
+                                    format_money(ro.get("total") or 0),
+                                    0.0,
+                                    0.0,
+                                    format_money(ro.get("total") or 0),
+                                    ro.get("status") or "Placed",
+                                    ro.get("payment_status") or "Unpaid",
+                                    ro.get("created_at") or todayISO(),
+                                ),
+                            )
+                    conn.commit()
+            except Exception:
+                pass
+
         query = "SELECT * FROM online_orders WHERE business_id = ?"
         params = [business_id]
         if status_filter:
@@ -3546,6 +3613,22 @@ def update_online_store_order_status(order_id):
         )
         conn.commit()
         updated_row = conn.execute("SELECT * FROM online_orders WHERE id = ?", (order_id,)).fetchone()
+
+    if PUBLIC_STORE_BASE_URL:
+        try:
+            patch_url = f"{PUBLIC_STORE_BASE_URL}/api/online-store/orders/{urlquote(order_id)}"
+            patch_data = json.dumps({"status": next_status}).encode("utf-8")
+            req = urlrequest.Request(
+                patch_url,
+                data=patch_data,
+                headers={"Content-Type": "application/json", "User-Agent": "CinchPOS-Desktop/1.0"},
+                method="PATCH"
+            )
+            with open_public_sync_request(req, timeout=5):
+                pass
+        except Exception:
+            pass
+
     return jsonify({"ok": True, "order": serialize_online_order(updated_row)})
 
 

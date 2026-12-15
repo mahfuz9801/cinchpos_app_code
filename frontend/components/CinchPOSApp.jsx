@@ -4111,7 +4111,11 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
         sync_status: payload.sync?.status || "ready",
         sync_error: payload.sync?.error || payload.sync?.reason || ""
       } : null);
-      showMessage(`Online store published with ${payload.published_count || selectedSellOnlineProducts.length} products.`);
+      if (payload.sync?.status === "failed") {
+        showMessage(`Online store saved locally, but cloud sync failed: ${payload.sync.error || "Network error"}`);
+      } else {
+        showMessage(`Online store published with ${payload.published_count || selectedSellOnlineProducts.length} products.`);
+      }
     } catch (error) {
       showMessage(error instanceof Error ? error.message : "Could not publish online store.");
     } finally {
@@ -7564,6 +7568,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     const visibleProducts = sellOnlineProducts.slice(0, 80);
     const hiddenCount = Math.max(0, sellOnlineProducts.length - visibleProducts.length);
     const onlineStoreUrl = onlineStoreProfile?.public_url || "";
+    const validStoreUrl = onlineStoreUrl && !/^https?:\/\//i.test(onlineStoreUrl) ? `https://${onlineStoreUrl}` : onlineStoreUrl;
     const selectedOutOfStock = selectedSellOnlineProducts.filter((product) => Number(product.stock || 0) <= 0).length;
     const selectedValue = selectedSellOnlineProducts.reduce((total, product) => total + (Number(product.onlinePrice || 0) * Math.max(0, Number(product.stock || 0))), 0);
     const publishReady = selectedSellOnlineProducts.length > 0 && !selectedOutOfStock && cleanText(businessName) && (settings.businessPhone || settings.businessEmail);
@@ -7800,8 +7805,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                 <strong>{onlineStoreUrl || "Publish once to generate URL"}</strong>
                 {onlineStoreUrl ? (
                   <div className="sell-online-url-actions">
-                    <button type="button" className="button button-secondary" onClick={() => navigator.clipboard?.writeText(onlineStoreUrl).then(() => showMessage("Online store URL copied."))}>Copy URL</button>
-                    <a className="button button-secondary" href={onlineStoreUrl} target="_blank" rel="noreferrer">Open Store</a>
+                    <button type="button" className="button button-secondary" onClick={() => navigator.clipboard?.writeText(validStoreUrl).then(() => showMessage("Online store URL copied."))}>Copy URL</button>
+                    <a className="button button-secondary" href={validStoreUrl} target="_blank" rel="noreferrer">Open Store</a>
                   </div>
                 ) : null}
               </div>
