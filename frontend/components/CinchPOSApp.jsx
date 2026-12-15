@@ -2625,7 +2625,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
       return;
     }
     loadOnlineStoreProfile();
-  }, [activeBusinessId, authGateActive, can, workspaceLoaded]);
+  }, [activeBusinessId, activeView, authGateActive, can, workspaceLoaded]);
 
   const syncAuthContext = useCallback(async (client = clerkClient, options = {}) => {
     setAuthBusy(true);
@@ -7710,12 +7710,6 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
     const validStoreUrl = onlineStoreUrl && !/^https?:\/\//i.test(onlineStoreUrl) ? `https://${onlineStoreUrl}` : onlineStoreUrl;
     const selectedOutOfStock = selectedSellOnlineProducts.filter((product) => Number(product.stock || 0) <= 0).length;
     const selectedValue = selectedSellOnlineProducts.reduce((total, product) => total + (Number(product.onlinePrice || 0) * Math.max(0, Number(product.stock || 0))), 0);
-
-    useEffect(() => {
-      if (active) {
-        loadOnlineStoreProfile();
-      }
-    }, [active]);
 
     return (
       <section id="sellOnlineView" className={`app-view ${active ? "active" : ""}`} data-title="Sell Online">
