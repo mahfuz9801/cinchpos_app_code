@@ -2564,15 +2564,16 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
   }, [authState.authenticated, authState.offline, buildWorkspaceSnapshotPayload, can, workspaceLoaded]);
 
   useEffect(() => {
-    if (!workspaceLoaded || authState.offline) {
+    if (!workspaceLoaded) {
       return undefined;
     }
     return startDeviceHeartbeat({
-      businessId: authState.authenticated ? activeBusinessId : "local-workspace",
+      businessId: authState.authenticated ? activeBusinessId : (activeBusinessId || "local-workspace"),
       businessName: authState.authenticated ? businessName : (businessName || "Local CinchPOS workspace"),
-      appVersion: desktopUpdateState.currentVersion || "1.0.17"
+      appVersion: desktopUpdateState.currentVersion || "1.0.18",
+      activeView
     });
-  }, [activeBusinessId, authState.authenticated, authState.offline, businessName, desktopUpdateState.currentVersion, workspaceLoaded]);
+  }, [activeBusinessId, authState.authenticated, businessName, desktopUpdateState.currentVersion, workspaceLoaded, activeView]);
 
   useEffect(() => {
     if (!workspaceLoaded || startupViewApplied.current) {
