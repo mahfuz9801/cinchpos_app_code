@@ -1204,6 +1204,13 @@ function getBackendExecutable() {
     return null;
   }
 
+  // If app.py is present in the backend directory (e.g. updated via Delta updates),
+  // prefer running app.py directly so live code updates take effect immediately
+  const appPyPath = path.join(getBackendDir(), "app.py");
+  if (fs.existsSync(appPyPath)) {
+    return null;
+  }
+
   if (process.platform === "darwin") {
     if (process.arch !== "arm64") {
       return null;
