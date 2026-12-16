@@ -2055,10 +2055,13 @@ def sync_online_store_public_catalog(store_row, products):
 
 
 def get_online_store_by_business(conn, business_id):
-    return conn.execute(
+    row = conn.execute(
         "SELECT * FROM online_stores WHERE business_id = ?",
         (business_id,),
     ).fetchone()
+    if not row:
+        row = conn.execute("SELECT * FROM online_stores ORDER BY updated_at DESC LIMIT 1").fetchone()
+    return row
 
 
 def get_online_store_by_slug(conn, slug):
@@ -3605,8 +3608,13 @@ def list_online_store_orders():
             except Exception:
                 pass
 
-        query = "SELECT * FROM online_orders WHERE business_id = ?"
-        params = [business_id]
+        if store_row:
+            query = "SELECT * FROM online_orders WHERE store_id = ? OR business_id = ?"
+            params = [store_row["id"], business_id]
+        else:
+            query = "SELECT * FROM online_orders WHERE business_id = ?"
+            params = [business_id]
+
         if status_filter:
             query += " AND status = ?"
             params.append(status_filter)
@@ -3850,6 +3858,8 @@ def checkout_online_store(store_slug):
         return jsonify({"error": "Customer name is required."}), 400
     if len(customer_phone) != 10:
         return jsonify({"error": "A valid 10 digit phone number is required."}), 400
+    if not customer_address:
+        return jsonify({"error": "Delivery address is required."}), 400
     if not cart_items:
         return jsonify({"error": "Cart is empty."}), 400
 
