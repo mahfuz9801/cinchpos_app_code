@@ -4191,7 +4191,8 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
           contact_phone: contactPhone,
           contact_email: contactEmail,
           address: settings.businessAddress || "",
-          logo_url: settings.storeLogoUrl || settings.storeLogo || ""
+          logo_url: settings.storeLogoUrl || settings.storeLogo || "",
+          upi_id: bankAccount?.upiId || settings.businessUpi || ""
         },
         products: selectedSellOnlineProducts
       });
@@ -7833,7 +7834,12 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
                             {new Date(order.created_at).toLocaleString()}
                           </span>
                         </div>
-                        <span className={statusClass}>{order.status || "Placed"}</span>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: order.payment_method === "UPI" ? "rgba(99, 102, 241, 0.12)" : "rgba(16, 185, 129, 0.12)", color: order.payment_method === "UPI" ? "#4f46e5" : "#059669" }}>
+                            {order.payment_method || "Cash on Delivery"}
+                          </span>
+                          <span className={statusClass}>{order.status || "Placed"}</span>
+                        </div>
                       </div>
 
                       <div className="online-order-body">
@@ -7879,7 +7885,7 @@ export default function CinchPOSApp({ initialView = "dashboard" }) {
 
                       <div className="online-order-footer">
                         <div className="online-order-total">
-                          Total: {currency(order.total)} <span style={{ fontSize: 12, fontWeight: "normal", color: "#64748b" }}>({order.payment_status || "Unpaid"})</span>
+                          Total: {currency(order.total)} <span style={{ fontSize: 12, fontWeight: "normal", color: "#64748b" }}>({order.payment_method || "COD"} &bull; {order.payment_status || "Unpaid"})</span>
                         </div>
                         <div className="online-order-actions">
                           <span style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>Update Status:</span>

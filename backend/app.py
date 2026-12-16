@@ -1695,6 +1695,14 @@ def ensure_auth_schema(conn):
         )
         """
     )
+    try:
+        conn.execute("ALTER TABLE online_orders ADD COLUMN payment_method TEXT DEFAULT 'Cash on Delivery'")
+    except Exception:
+        pass
+    try:
+        conn.execute("ALTER TABLE online_stores ADD COLUMN upi_id TEXT DEFAULT ''")
+    except Exception:
+        pass
     ensure_default_auth_records(conn)
 
 
@@ -1952,6 +1960,7 @@ def serialize_online_store(row):
         "contact_email": row["contact_email"] or "",
         "address": row["address"] or "",
         "logo_url": row["logo_url"] or "",
+        "upi_id": row_get(row, "upi_id") or "",
         "status": row["status"] or "Active",
         "public_url": public_url,
         "created_at": row["created_at"],
@@ -2128,6 +2137,7 @@ def serialize_online_order(row):
         "discount_total": format_money(row["discount_total"]),
         "total": format_money(row["total"]),
         "status": row["status"] or "Placed",
+        "payment_method": row_get(row, "payment_method") or "Cash on Delivery",
         "payment_status": row["payment_status"] or "Unpaid",
         "created_at": row["created_at"],
     }
@@ -3580,10 +3590,10 @@ def list_online_store_orders():
                                 INSERT INTO online_orders (
                                     id, store_id, business_id, invoice_number, customer_name,
                                     customer_phone, customer_email, customer_address, items_json,
-                                    subtotal, gst_total, discount_total, total, status, payment_status,
+                                    subtotal, gst_total, discount_total, total, status, payment_method, payment_status,
                                     created_at
                                 )
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     order_id,
@@ -3600,9 +3610,15 @@ def list_online_store_orders():
                                     0.0,
                                     format_money(ro.get("total") or 0),
                                     ro.get("status") or "Placed",
+                                    ro.get("payment_method") or "Cash on Delivery",
                                     ro.get("payment_status") or "Unpaid",
                                     ro.get("created_at") or todayISO(),
                                 ),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE online_orders SET status = ?, payment_status = ?, payment_method = ? WHERE id = ?",
+                                (ro.get("status") or "Placed", ro.get("payment_status") or "Unpaid", ro.get("payment_method") or "Cash on Delivery", order_id)
                             )
                     conn.commit()
             except Exception:
@@ -3723,6 +3739,7 @@ def publish_online_store():
                     contact_email = ?,
                     address = ?,
                     logo_url = ?,
+                    upi_id = ?,
                     sync_token = ?,
                     status = 'Active',
                     updated_at = CURRENT_TIMESTAMP
@@ -3736,6 +3753,7 @@ def publish_online_store():
                     str(store_payload.get("contact_email") or store_payload.get("contactEmail") or "").strip(),
                     str(store_payload.get("address") or "").strip(),
                     str(store_payload.get("logo_url") or store_payload.get("logoUrl") or "").strip(),
+                    str(store_payload.get("upi_id") or store_payload.get("upiId") or "").strip(),
                     sync_token,
                     store_id,
                 ),   
@@ -3745,9 +3763,9 @@ def publish_online_store():
                 """
                 INSERT INTO online_stores (
                     id, business_id, public_code, slug, store_name,
-                    contact_phone, contact_email, address, logo_url, sync_token, status
+                    contact_phone, contact_email, address, logo_url, upi_id, sync_token, status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
                 """,
                 (
                     store_id,
@@ -3759,6 +3777,7 @@ def publish_online_store():
                     str(store_payload.get("contact_email") or store_payload.get("contactEmail") or "").strip(),
                     str(store_payload.get("address") or "").strip(),
                     str(store_payload.get("logo_url") or store_payload.get("logoUrl") or "").strip(),
+                    str(store_payload.get("upi_id") or store_payload.get("upiId") or "").strip(),
                     sync_token,
                 ),
             )
@@ -3926,6 +3945,8 @@ def checkout_online_store(store_slug):
                 }
             )
 
+        payment_method = str(data.get("payment_method") or customer.get("payment_method") or "Cash on Delivery").strip()
+        payment_status = "Cash on Delivery" if payment_method == "Cash on Delivery" else ("Pending UPI Verification" if payment_method == "UPI" else "Unpaid")
         order_id = f"order_{secrets.token_hex(12)}"
         invoice_number = generate_online_invoice_number(conn)
         conn.execute(
@@ -3933,9 +3954,9 @@ def checkout_online_store(store_slug):
             INSERT INTO online_orders (
                 id, store_id, business_id, invoice_number, customer_name,
                 customer_phone, customer_email, customer_address, items_json,
-                subtotal, gst_total, discount_total, total, status, payment_status
+                subtotal, gst_total, discount_total, total, status, payment_method, payment_status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Placed', 'Unpaid')
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Placed', ?, ?)
             """,
             (
                 order_id,
@@ -3946,6 +3967,15 @@ def checkout_online_store(store_slug):
                 customer_phone,
                 customer_email,
                 customer_address,
+                json_dumps(order_items),
+                format_money(subtotal),
+                format_money(gst_total),
+                format_money(discount_total),
+                format_money(total),
+                payment_method,
+                payment_status,
+            ),
+        )
                 json_dumps(order_items),
                 format_money(subtotal),
                 format_money(gst_total),
